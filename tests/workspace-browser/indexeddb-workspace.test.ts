@@ -63,21 +63,25 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       assert.equal(fontReady, true, 'MiSans VF 应在正式页面成功加载');
 
       // 2. 只贴链接建档 → 加星 → 补充资料（保留原链接）
-      await page.getByRole('button', { name: '添加岗位' }).first().click();
+      const addJobButton = page.locator('.zj-section-heading [data-action="add-job"]');
+      await addJobButton.press('Enter');
       const jobDialog = page.locator('dialog[open]');
       await jobDialog.getByLabel('招聘链接（http / https）').fill('https://jobs.example.com/p/42');
-      await jobDialog.getByRole('button', { name: '添加' }).click();
+      await jobDialog.getByRole('button', { name: '添加' }).press('Enter');
 
       const card = page.locator('.zj-desktop-card').first();
       await card.waitFor();
+      await jobDialog.waitFor({ state: 'hidden' });
+      assert.ok(await addJobButton.evaluate(el => el === document.activeElement), '建档后焦点应回到标题旁的添加岗位');
       assert.ok((await card.textContent())?.includes('jobs.example.com/p/42'));
       assert.ok((await card.textContent())?.includes('尚未登记进展'));
 
-      await card.getByRole('button', { name: /星标/ }).click();
+      await card.getByRole('button', { name: /星标/ }).press('Enter');
       assert.equal(
         await card.getByRole('button', { name: /取消星标/ }).getAttribute('aria-pressed'),
         'true',
       );
+      assert.ok(await card.getByRole('button', { name: /取消星标/ }).evaluate(el => el === document.activeElement), '加星后焦点应留在该岗位的星标按钮');
 
       await card.getByRole('button', { name: /补资料/ }).click();
       await jobDialog.getByLabel('公司').fill('青禾科技');

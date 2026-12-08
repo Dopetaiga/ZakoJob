@@ -22,11 +22,9 @@ export {
   createCardActionsGroup,
   createMoreMenu,
   createOutcomeMenu,
-  createProgressMenu,
   type CardActionsGroupOptions,
   type MoreMenuOptions,
   type OutcomeMenuOptions,
-  type ProgressMenuOptions,
 } from './components/progress-menu.ts';
 export {
   createJobTimeline,

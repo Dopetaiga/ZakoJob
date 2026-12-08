@@ -1,3 +1,4 @@
+import { captureFocusKey, restoreFocusKey } from '../focus.ts';
 import { getJobDisplayName, getLatestStep, getResultLabel, sortJobsByStar } from '../format.ts';
 import { createIcon } from '../icons.ts';
 import { listScheduleEvents, type ScheduleEvent } from '../schedule-events.ts';
@@ -74,8 +75,13 @@ function sortEventsForDay(events: readonly ScheduleEvent[]): ScheduleEvent[] {
 }
 
 function getEventKindTone(event: ScheduleEvent): 'interview' | 'deadline' | 'offer' {
-  if (event.label === '书面 Offer' || event.status === '答复期限') return 'offer';
-  if (event.label.includes('笔试') || event.status === '待完成' || event.status === '已完成') {
+  if (
+    event.label === '书面 Offer' ||
+    event.status === '答复期限' ||
+    event.label.includes('笔试') ||
+    event.status === '待完成' ||
+    event.status === '已完成'
+  ) {
     return 'deadline';
   }
   return 'interview';
@@ -86,7 +92,7 @@ function formatCalendarEventSummary(event: ScheduleEvent): string {
     event.status === '待完成'
       ? '笔试截止'
       : event.status === '答复期限'
-        ? 'Offer 答复期限'
+        ? '答复截至'
         : event.status;
   return `${event.label} · ${kindText}`;
 }
@@ -129,6 +135,7 @@ export function createCalendarView(
   }
 
   const render = (): void => {
+    const activeFocusKey = captureFocusKey(root);
     root.innerHTML = '';
 
     // Header
@@ -152,6 +159,7 @@ export function createCalendarView(
     prevBtn.type = 'button';
     prevBtn.className = 'zj-schedule-nav-btn';
     prevBtn.dataset.action = 'calendar-prev-month';
+    prevBtn.dataset.focusKey = 'cal-prev';
     prevBtn.setAttribute('aria-label', '上个月');
     prevBtn.append(createIcon('chevron-left'), document.createTextNode('上月'));
     prevBtn.addEventListener('click', () => {
@@ -166,6 +174,7 @@ export function createCalendarView(
     todayBtn.type = 'button';
     todayBtn.className = 'zj-schedule-nav-btn';
     todayBtn.dataset.action = 'calendar-today';
+    todayBtn.dataset.focusKey = 'cal-today';
     todayBtn.textContent = '今天';
     todayBtn.addEventListener('click', () => {
       state.calendarMonth = state.today.slice(0, 7);
@@ -177,6 +186,7 @@ export function createCalendarView(
     nextBtn.type = 'button';
     nextBtn.className = 'zj-schedule-nav-btn';
     nextBtn.dataset.action = 'calendar-next-month';
+    nextBtn.dataset.focusKey = 'cal-next';
     nextBtn.setAttribute('aria-label', '下个月');
     nextBtn.append(document.createTextNode('下月'), createIcon('chevron-right'));
     nextBtn.addEventListener('click', () => {
@@ -191,17 +201,7 @@ export function createCalendarView(
     head.append(titleGroup, controls);
     root.append(head);
 
-    // Weekday headers (Mon..Sun)
-    const weekdaysRow = document.createElement('div');
-    weekdaysRow.className = 'zj-cal-weekdays';
-    for (const label of WEEKDAY_HEADERS) {
-      const span = document.createElement('span');
-      span.textContent = label;
-      weekdaysRow.append(span);
-    }
-    root.append(weekdaysRow);
-
-    // Calendar days grid
+    // Calendar days grid (with ARIA grid -> row -> columnheader/gridcell structure)
     const match = /^(\d{4})-(\d{2})$/.exec(state.calendarMonth);
     const year = match ? Number(match[1]) : new Date().getFullYear();
     const monthIndex = match ? Number(match[2]) - 1 : new Date().getMonth();
@@ -216,80 +216,107 @@ export function createCalendarView(
     grid.setAttribute('role', 'grid');
     grid.setAttribute('aria-label', `${formatMonthHeading(state.calendarMonth)}安排`);
 
-    for (let i = 0; i < totalCells; i += 1) {
-      const dateKey = addDays(gridStart, i);
-      const dayEvents = sortEventsForDay(eventsByDate.get(dateKey) ?? []);
-      const isOutside = !dateKey.startsWith(state.calendarMonth);
-      const isToday = dateKey === state.today;
-      const isSelected = dateKey === state.selectedDate;
+    const weekdaysRow = document.createElement('div');
+    weekdaysRow.className = 'zj-cal-weekdays';
+    weekdaysRow.setAttribute('role', 'row');
+    for (const label of WEEKDAY_HEADERS) {
+      const span = document.createElement('span');
+      span.setAttribute('role', 'columnheader');
+      span.textContent = label;
+      weekdaysRow.append(span);
+    }
+    grid.append(weekdaysRow);
 
-      const cell = document.createElement('button');
-      cell.type = 'button';
-      cell.className = 'zj-cal-cell';
-      if (isOutside) cell.classList.add('is-outside');
-      if (isToday) cell.classList.add('is-today');
-      if (isSelected) cell.classList.add('is-selected');
-      cell.dataset.date = dateKey;
-      cell.setAttribute('aria-pressed', String(isSelected));
-      cell.setAttribute(
-        'aria-label',
-        dayEvents.length > 0
-          ? `${dateKey}，${dayEvents.length} 项安排`
-          : `${dateKey}，无安排`,
-      );
-      cell.addEventListener('click', () => {
-        state.selectedDate = dateKey;
-        if (!dateKey.startsWith(state.calendarMonth)) {
-          state.calendarMonth = dateKey.slice(0, 7);
-        }
-        render();
-      });
+    for (let weekStart = 0; weekStart < totalCells; weekStart += 7) {
+      const weekRow = document.createElement('div');
+      weekRow.className = 'zj-cal-row';
+      weekRow.setAttribute('role', 'row');
 
-      const top = document.createElement('div');
-      top.className = 'zj-cal-cell-top';
-      const dayNum = document.createElement('span');
-      dayNum.className = 'zj-cal-day-num';
-      dayNum.textContent = String(Number(dateKey.slice(8, 10)));
-      top.append(dayNum);
-      cell.append(top);
+      for (let col = 0; col < 7; col += 1) {
+        const i = weekStart + col;
+        const dateKey = addDays(gridStart, i);
+        const dayEvents = sortEventsForDay(eventsByDate.get(dateKey) ?? []);
+        const isOutside = !dateKey.startsWith(state.calendarMonth);
+        const isToday = dateKey === state.today;
+        const isSelected = dateKey === state.selectedDate;
 
-      if (dayEvents.length > 0) {
-        const chipList = document.createElement('div');
-        chipList.className = 'zj-cal-cell-events';
-        const visibleLimit = 2;
-        for (const ev of dayEvents.slice(0, visibleLimit)) {
-          const chip = document.createElement('span');
-          const tone = getEventKindTone(ev);
-          chip.className = `zj-cal-chip is-${tone}`;
-          const name = jobNameById.get(ev.jobId) || ev.company || ev.position || '岗位';
-          chip.textContent = `${name} · ${ev.label}`;
-          chipList.append(chip);
-        }
-        if (dayEvents.length > visibleLimit) {
-          const more = document.createElement('span');
-          more.className = 'zj-cal-more';
-          more.textContent = `+${dayEvents.length - visibleLimit} 项`;
-          chipList.append(more);
-        }
-        cell.append(chipList);
+        const cellWrap = document.createElement('div');
+        cellWrap.className = 'zj-cal-gridcell';
+        cellWrap.setAttribute('role', 'gridcell');
+        cellWrap.setAttribute('aria-selected', String(isSelected));
 
-        const dots = document.createElement('div');
-        dots.className = 'zj-cal-cell-dots';
-        for (const ev of dayEvents.slice(0, 3)) {
-          const dot = document.createElement('span');
-          dot.className = `zj-cal-dot is-${getEventKindTone(ev)}`;
-          dots.append(dot);
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'zj-cal-cell';
+        if (isOutside) cell.classList.add('is-outside');
+        if (isToday) cell.classList.add('is-today');
+        if (isSelected) cell.classList.add('is-selected');
+        cell.dataset.date = dateKey;
+        cell.dataset.focusKey = `cal-day:${dateKey}`;
+        cell.setAttribute('aria-pressed', String(isSelected));
+        cell.setAttribute(
+          'aria-label',
+          dayEvents.length > 0
+            ? `${dateKey}，${dayEvents.length} 项安排`
+            : `${dateKey}，无安排`,
+        );
+        cell.addEventListener('click', () => {
+          state.selectedDate = dateKey;
+          if (!dateKey.startsWith(state.calendarMonth)) {
+            state.calendarMonth = dateKey.slice(0, 7);
+          }
+          render();
+        });
+
+        const top = document.createElement('div');
+        top.className = 'zj-cal-cell-top';
+        const dayNum = document.createElement('span');
+        dayNum.className = 'zj-cal-day-num';
+        dayNum.textContent = String(Number(dateKey.slice(8, 10)));
+        top.append(dayNum);
+        cell.append(top);
+
+        if (dayEvents.length > 0) {
+          const chipList = document.createElement('div');
+          chipList.className = 'zj-cal-cell-events';
+          const visibleLimit = 2;
+          for (const ev of dayEvents.slice(0, visibleLimit)) {
+            const chip = document.createElement('span');
+            const tone = getEventKindTone(ev);
+            chip.className = `zj-cal-chip is-${tone}`;
+            const name = jobNameById.get(ev.jobId) || ev.company || ev.position || '岗位';
+            chip.textContent = `${name} · ${ev.label}`;
+            chipList.append(chip);
+          }
+          if (dayEvents.length > visibleLimit) {
+            const more = document.createElement('span');
+            more.className = 'zj-cal-more';
+            more.textContent = `+${dayEvents.length - visibleLimit} 项`;
+            chipList.append(more);
+          }
+          cell.append(chipList);
+
+          const dots = document.createElement('div');
+          dots.className = 'zj-cal-cell-dots';
+          for (const ev of dayEvents.slice(0, 3)) {
+            const dot = document.createElement('span');
+            dot.className = `zj-cal-dot is-${getEventKindTone(ev)}`;
+            dots.append(dot);
+          }
+          if (dayEvents.length > 3) {
+            const cnt = document.createElement('span');
+            cnt.className = 'zj-cal-dot-count';
+            cnt.textContent = `+${dayEvents.length - 3}`;
+            dots.append(cnt);
+          }
+          cell.append(dots);
         }
-        if (dayEvents.length > 3) {
-          const cnt = document.createElement('span');
-          cnt.className = 'zj-cal-dot-count';
-          cnt.textContent = `+${dayEvents.length - 3}`;
-          dots.append(cnt);
-        }
-        cell.append(dots);
+
+        cellWrap.append(cell);
+        weekRow.append(cellWrap);
       }
 
-      grid.append(cell);
+      grid.append(weekRow);
     }
 
     root.append(grid);
@@ -328,6 +355,7 @@ export function createCalendarView(
         btn.dataset.action = 'locate-schedule-event';
         btn.dataset.jobId = ev.jobId;
         btn.dataset.stepId = ev.stepId;
+        btn.dataset.focusKey = `cal-ev:${ev.jobId}:${ev.stepId}`;
 
         const main = document.createElement('div');
         main.className = 'zj-schedule-event-main';
@@ -354,6 +382,11 @@ export function createCalendarView(
     }
 
     root.append(agenda);
+    restoreFocusKey(
+      root,
+      activeFocusKey,
+      `.zj-cal-cell[data-date="${CSS.escape(state.selectedDate)}"]`,
+    );
   };
 
   render();
@@ -393,6 +426,7 @@ export function createScheduleTimelineView(
   const undatedJobs = orderedJobs.filter((j) => !eventsByJobAndDate.has(j.id));
 
   const render = (scrollTodayIntoView = false): void => {
+    const activeFocusKey = captureFocusKey(root);
     root.innerHTML = '';
 
     const spanDays = Math.max(7, state.timelineSpanDays || DEFAULT_TIMELINE_SPAN_DAYS);
@@ -423,6 +457,7 @@ export function createScheduleTimelineView(
     prevBtn.type = 'button';
     prevBtn.className = 'zj-schedule-nav-btn';
     prevBtn.dataset.action = 'timeline-prev-range';
+    prevBtn.dataset.focusKey = 'st-prev';
     prevBtn.append(createIcon('chevron-left'), document.createTextNode('较早'));
     prevBtn.addEventListener('click', () => {
       state.timelineWindowStart = addDays(state.timelineWindowStart, -7);
@@ -433,6 +468,7 @@ export function createScheduleTimelineView(
     todayBtn.type = 'button';
     todayBtn.className = 'zj-schedule-nav-btn';
     todayBtn.dataset.action = 'timeline-today';
+    todayBtn.dataset.focusKey = 'st-today';
     todayBtn.textContent = '今天';
     todayBtn.addEventListener('click', () => {
       state.timelineWindowStart = addDays(state.today, -DEFAULT_TIMELINE_PAST_OFFSET);
@@ -443,6 +479,7 @@ export function createScheduleTimelineView(
     nextBtn.type = 'button';
     nextBtn.className = 'zj-schedule-nav-btn';
     nextBtn.dataset.action = 'timeline-next-range';
+    nextBtn.dataset.focusKey = 'st-next';
     nextBtn.append(document.createTextNode('较晚'), createIcon('chevron-right'));
     nextBtn.addEventListener('click', () => {
       state.timelineWindowStart = addDays(state.timelineWindowStart, 7);
@@ -505,9 +542,19 @@ export function createScheduleTimelineView(
       axis.append(headerRow);
 
       // Job rows
+      const windowStart = days[0]!;
       for (const job of datedJobs) {
+        const jobDateMap = eventsByJobAndDate.get(job.id)!;
+        const inWindowCount = days.reduce(
+          (acc, d) => acc + (jobDateMap.has(d) ? 1 : 0),
+          0,
+        );
+
         const row = document.createElement('div');
         row.className = 'zj-st-row';
+        if (inWindowCount === 0) {
+          row.classList.add('is-out-of-window');
+        }
         row.dataset.jobId = job.id;
 
         const jobCol = document.createElement('div');
@@ -515,6 +562,7 @@ export function createScheduleTimelineView(
         const jobBtn = document.createElement('button');
         jobBtn.type = 'button';
         jobBtn.className = 'zj-st-job-btn';
+        jobBtn.dataset.focusKey = `st-job:${job.id}`;
         jobBtn.addEventListener('click', () => {
           const fallbackStepId = getLatestStep(job)?.id ?? '';
           onSelect(job.id, fallbackStepId);
@@ -536,9 +584,47 @@ export function createScheduleTimelineView(
           jobBtn.append(resultTag);
         }
         jobCol.append(jobBtn);
+
+        if (inWindowCount === 0) {
+          const allJobEvents = [...jobDateMap.values()].flat();
+          const candidateEvents = allJobEvents.some((ev) => ev.active)
+            ? allJobEvents.filter((ev) => ev.active)
+            : allJobEvents;
+          const todayMs = parseDateKey(state.today).getTime();
+          let nearestDate = candidateEvents[0]?.date ?? [...jobDateMap.keys()][0]!;
+          let bestDist = Infinity;
+          for (const ev of candidateEvents) {
+            const dist = Math.abs(parseDateKey(ev.date).getTime() - todayMs);
+            if (dist < bestDist) {
+              bestDist = dist;
+              nearestDate = ev.date;
+            }
+          }
+          const isBefore = nearestDate < windowStart;
+          const hintBtn = document.createElement('button');
+          hintBtn.type = 'button';
+          hintBtn.className = 'zj-st-offwindow-btn';
+          hintBtn.dataset.action = 'jump-to-offwindow-date';
+          hintBtn.dataset.jobId = job.id;
+          hintBtn.dataset.targetDate = nearestDate;
+          hintBtn.dataset.focusKey = `st-offwindow:${job.id}`;
+          hintBtn.textContent = isBefore
+            ? `← ${formatShortDate(nearestDate)} 有日程`
+            : `${formatShortDate(nearestDate)} 有日程 →`;
+          hintBtn.setAttribute(
+            'aria-label',
+            `${getJobDisplayName(job)}在当前窗口外有日程（${nearestDate}），点击跳转查看`,
+          );
+          hintBtn.addEventListener('click', () => {
+            const halfSpan = Math.floor(spanDays / 2);
+            state.timelineWindowStart = addDays(nearestDate, -halfSpan);
+            render(false);
+          });
+          jobCol.append(hintBtn);
+        }
+
         row.append(jobCol);
 
-        const jobDateMap = eventsByJobAndDate.get(job.id)!;
         for (const day of days) {
           const cell = document.createElement('div');
           cell.className = 'zj-st-day-cell';
@@ -556,6 +642,7 @@ export function createScheduleTimelineView(
               nodeBtn.dataset.action = 'locate-schedule-event';
               nodeBtn.dataset.jobId = ev.jobId;
               nodeBtn.dataset.stepId = ev.stepId;
+              nodeBtn.dataset.focusKey = `st-node:${ev.jobId}:${ev.stepId}`;
 
               if (job.result !== null) {
                 nodeBtn.classList.add('is-ended');
@@ -648,6 +735,7 @@ export function createScheduleTimelineView(
         chip.className = 'zj-st-undated-chip';
         chip.dataset.action = 'locate-undated-job';
         chip.dataset.jobId = job.id;
+        chip.dataset.focusKey = `st-undated:${job.id}`;
         chip.textContent = getJobDisplayName(job);
         chip.addEventListener('click', () => {
           const latestId = getLatestStep(job)?.id ?? '';
@@ -657,6 +745,12 @@ export function createScheduleTimelineView(
       }
       root.append(undatedWrap);
     }
+
+    const fallbackSelector =
+      activeFocusKey?.startsWith('st-offwindow:')
+        ? `.zj-st-node[data-job-id="${CSS.escape(activeFocusKey.slice('st-offwindow:'.length))}"]`
+        : undefined;
+    restoreFocusKey(root, activeFocusKey, fallbackSelector);
   };
 
   render(true);

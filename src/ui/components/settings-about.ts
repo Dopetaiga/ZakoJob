@@ -5,6 +5,7 @@ import type {
   PreferenceScope,
   PreferencesPatch,
 } from '../../data/contract.ts';
+import { captureFocusKey, restoreFocusKey } from '../focus.ts';
 import { normalizeBoardLayout, resolveEffectiveLayout } from '../format.ts';
 import { createIcon } from '../icons.ts';
 
@@ -108,7 +109,9 @@ export function createInstallGuideBlock(
 export interface LayoutPreferencesPanelOptions {
   preferences: BoardPreferences;
   activeDevice: 'mobile' | 'desktop';
-  onSavePreferencesPatch: (patch: PreferencesPatch) => Promise<void> | void;
+  onSavePreferencesPatch: (
+    patch: PreferencesPatch,
+  ) => Promise<boolean | void> | boolean | void;
 }
 
 export function createLayoutPreferencesPanel(
@@ -121,6 +124,8 @@ export function createLayoutPreferencesPanel(
   let current = initialOptions;
   let scope: PreferenceScope = 'shared';
   let statusText = '';
+  let statusIsError = false;
+  let resetting = false;
 
   const moduleTitle = (id: BoardModuleId): string =>
     id === 'schedule' ? '近期安排' : '岗位进展';
@@ -142,23 +147,28 @@ export function createLayoutPreferencesPanel(
     };
   };
 
-  const commitScopedLayout = async (nextLayout: BoardLayout | null): Promise<void> => {
+  const commitScopedLayout = async (
+    nextLayout: BoardLayout | null,
+  ): Promise<boolean> => {
+    let res: boolean | void;
     if (scope === 'shared') {
-      if (!nextLayout) return;
-      await current.onSavePreferencesPatch({ shared: nextLayout });
-      return;
+      if (!nextLayout) return false;
+      res = await current.onSavePreferencesPatch({ shared: nextLayout });
+      return res !== false;
     }
     const override = nextLayout
       ? ({ overridden: true, layout: nextLayout } as const)
       : ({ overridden: false } as const);
     if (scope === 'mobile') {
-      await current.onSavePreferencesPatch({ mobile: override });
+      res = await current.onSavePreferencesPatch({ mobile: override });
     } else {
-      await current.onSavePreferencesPatch({ desktop: override });
+      res = await current.onSavePreferencesPatch({ desktop: override });
     }
+    return res !== false;
   };
 
   const render = (): void => {
+    const activeFocusKey = captureFocusKey(root);
     root.innerHTML = '';
 
     const head = document.createElement('div');
@@ -184,6 +194,7 @@ export function createLayoutPreferencesPanel(
       btn.type = 'button';
       btn.className = `zj-scope-tab${scope === key ? ' is-active' : ''}`;
       btn.dataset.scope = key;
+      btn.dataset.focusKey = `scope:${key}`;
       const hasOverride =
         key === 'mobile'
           ? current.preferences.mobile.overridden
@@ -194,6 +205,7 @@ export function createLayoutPreferencesPanel(
       btn.addEventListener('click', () => {
         scope = key;
         statusText = '';
+        statusIsError = false;
         render();
       });
       scopeTabs.append(btn);
@@ -224,6 +236,7 @@ export function createLayoutPreferencesPanel(
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.checked = mod.visible;
+      checkbox.dataset.focusKey = `visible:${mod.id}`;
       checkbox.addEventListener('change', () => {
         const nextModules = layout.modules.map((m) =>
           m.id === mod.id ? { ...m, visible: checkbox.checked } : m,
@@ -237,6 +250,7 @@ export function createLayoutPreferencesPanel(
       const moveBtn = document.createElement('button');
       moveBtn.type = 'button';
       moveBtn.className = 'zj-text-btn';
+      moveBtn.dataset.focusKey = `move:${mod.id}`;
       moveBtn.textContent = index === 0 ? '下移' : '上移';
       moveBtn.setAttribute(
         'aria-label',
@@ -260,20 +274,38 @@ export function createLayoutPreferencesPanel(
       resetBtn.type = 'button';
       resetBtn.className = 'zj-btn zj-reset-layout-btn';
       resetBtn.dataset.action = 'reset-device-layout';
-      resetBtn.textContent = '恢复沿用共用布局';
-      resetBtn.addEventListener('click', () => {
-        statusText = '已恢复沿用共用布局';
-        void commitScopedLayout(null);
+      resetBtn.dataset.focusKey = 'reset-layout';
+      resetBtn.disabled = resetting;
+      resetBtn.textContent = resetting ? '正在恢复…' : '恢复沿用共用布局';
+      resetBtn.addEventListener('click', async () => {
+        if (resetting) return;
+        resetting = true;
+        statusText = '';
+        statusIsError = false;
+        render();
+        try {
+          const ok = await commitScopedLayout(null);
+          statusText = ok
+            ? '已恢复沿用共用布局'
+            : '恢复沿用共用布局未确认，请查看提示后重试。';
+          statusIsError = !ok;
+        } finally {
+          resetting = false;
+          render();
+        }
       });
       root.append(resetBtn);
     }
 
     if (statusText) {
       const note = document.createElement('p');
-      note.className = 'zj-settings-note';
+      note.className = statusIsError ? 'zj-form-error' : 'zj-settings-note';
+      note.setAttribute('role', statusIsError ? 'alert' : 'status');
       note.textContent = statusText;
       root.append(note);
     }
+
+    restoreFocusKey(root, activeFocusKey, `[data-focus-key="scope:${scope}"]`);
   };
 
   render();
@@ -306,6 +338,7 @@ export function createBackupPanel(
   let feedbackIsError = false;
 
   const render = (): void => {
+    const activeFocusKey = captureFocusKey(root);
     root.innerHTML = '';
 
     const head = document.createElement('div');
@@ -329,6 +362,7 @@ export function createBackupPanel(
     exportBtn.type = 'button';
     exportBtn.className = 'zj-btn';
     exportBtn.dataset.action = 'export-backup';
+    exportBtn.dataset.focusKey = 'backup-export';
     exportBtn.disabled = busy;
     exportBtn.textContent = busy ? '处理中…' : '导出备份';
     exportBtn.addEventListener('click', async () => {
@@ -350,12 +384,14 @@ export function createBackupPanel(
     fileInput.type = 'file';
     fileInput.accept = '.json,application/json';
     fileInput.className = 'zj-sr-only';
+    fileInput.tabIndex = -1;
     fileInput.setAttribute('aria-label', '选择备份 JSON 文件');
 
     const importBtn = document.createElement('button');
     importBtn.type = 'button';
     importBtn.className = 'zj-btn';
     importBtn.dataset.action = 'import-backup';
+    importBtn.dataset.focusKey = 'backup-import';
     importBtn.disabled = busy;
     importBtn.textContent = '从文件导入';
     importBtn.addEventListener('click', () => {
@@ -387,6 +423,13 @@ export function createBackupPanel(
     btnRow.append(exportBtn, importBtn, fileInput);
     root.append(head, desc, btnRow);
 
+    if (current.jobCount > 0) {
+      const limitHint = document.createElement('p');
+      limitHint.className = 'zj-settings-desc zj-backup-limit-hint';
+      limitHint.textContent = `当前看板已有 ${current.jobCount} 份岗位，导入仅对空看板开放，提交将被拒绝。`;
+      root.append(limitHint);
+    }
+
     if (feedbackText) {
       const msg = document.createElement('p');
       msg.className = feedbackIsError ? 'zj-form-error' : 'zj-settings-note';
@@ -394,6 +437,8 @@ export function createBackupPanel(
       msg.textContent = feedbackText;
       root.append(msg);
     }
+
+    restoreFocusKey(root, activeFocusKey);
   };
 
   render();

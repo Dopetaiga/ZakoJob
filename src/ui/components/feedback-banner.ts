@@ -15,6 +15,7 @@ export interface FeedbackBannerHandle {
   element: HTMLElement;
   setState: (state: FeedbackState) => void;
   getState: () => FeedbackState;
+  setRefreshing: (refreshing: boolean) => void;
   onRefreshAcknowledge: (refreshSummary?: string) => void;
   clear: () => void;
   destroy: () => void;
@@ -41,12 +42,17 @@ export function createFeedbackBanner(options: {
   const actions = document.createElement('div');
   actions.className = 'zj-feedback-actions';
 
+  let refreshing = false;
   const refreshBtn = document.createElement('button');
   refreshBtn.type = 'button';
   refreshBtn.className = 'zj-feedback-action-btn';
   refreshBtn.dataset.action = 'refresh-from-banner';
-  refreshBtn.append(createIcon('rotate-ccw'), document.createTextNode('刷新查看'));
-  refreshBtn.addEventListener('click', () => options.onRefresh?.());
+  const refreshLabel = document.createTextNode('刷新查看');
+  refreshBtn.append(createIcon('rotate-ccw'), refreshLabel);
+  refreshBtn.addEventListener('click', () => {
+    if (refreshing) return;
+    options.onRefresh?.();
+  });
 
   const dismissBtn = document.createElement('button');
   dismissBtn.type = 'button';
@@ -113,6 +119,12 @@ export function createFeedbackBanner(options: {
     element: root,
     setState,
     getState: () => state,
+    setRefreshing(busy: boolean) {
+      refreshing = busy;
+      refreshBtn.disabled = busy;
+      refreshBtn.setAttribute('aria-busy', String(busy));
+      refreshLabel.textContent = busy ? '刷新中…' : '刷新查看';
+    },
     onRefreshAcknowledge(refreshSummary?: string) {
       // Preserve unresolved failed/unknown/conflict alert across an active refresh!
       if (

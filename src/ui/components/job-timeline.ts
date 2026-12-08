@@ -18,6 +18,11 @@ export interface TimelineScrollState {
 export interface JobTimelineOptions {
   scrollStates?: Map<string, TimelineScrollState>;
   registerCleanup?: (cleanup: () => void) => void;
+  initialLocateStepId?: string | null;
+}
+
+export interface TimelineShellElement extends HTMLElement {
+  __zjLocateStep?: (stepId: string, smooth?: boolean) => boolean;
 }
 
 export function createJobTimeline(
@@ -25,11 +30,11 @@ export function createJobTimeline(
   callbacks?: JobBoardCallbacks,
   options: JobTimelineOptions = {},
 ): HTMLElement {
-  const { scrollStates, registerCleanup } = options;
+  const { scrollStates, registerCleanup, initialLocateStepId } = options;
   const displayName = getJobDisplayName(job);
   const latestStep = getLatestStep(job);
 
-  const shell = document.createElement('div');
+  const shell = document.createElement('div') as TimelineShellElement;
   shell.className = 'zj-timeline-shell';
 
   const wrap = document.createElement('div');
@@ -188,6 +193,7 @@ export function createJobTimeline(
   let lastClientWidth = 0;
   let lastScrollWidth = 0;
   let programmaticUntil = 0;
+  let pendingLocateStepId: string | null = initialLocateStepId ?? null;
 
   const updateNavControls = (overrideDist?: number): void => {
     const maxScroll = getMaxScroll();
@@ -208,10 +214,79 @@ export function createJobTimeline(
     nav.hidden = !showEarlier && !showLatest;
   };
 
+  const computeTargetOffsetForStep = (stepId: string): number | null => {
+    const stepIndex = job.steps.findIndex((s) => s.id === stepId);
+    if (stepIndex < 0) return null;
+    const stepEl = ol.querySelector<HTMLElement>(
+      `[data-step-id="${CSS.escape(stepId)}"]`,
+    );
+    if (!stepEl) return null;
+    const cw = typeof wrap.clientWidth === 'number' ? wrap.clientWidth : 0;
+    const sw = typeof wrap.scrollWidth === 'number' ? wrap.scrollWidth : 0;
+    const maxScroll = Math.max(0, sw - cw);
+    if (cw <= 0 || maxScroll <= 0) return 0;
+
+    const stepEls = ol.querySelectorAll<HTMLElement>('.zj-step');
+    const firstEl = stepEls[0];
+    const lastEl = stepEls[stepEls.length - 1];
+    if (
+      firstEl &&
+      lastEl &&
+      typeof ol.getBoundingClientRect === 'function' &&
+      typeof stepEl.getBoundingClientRect === 'function'
+    ) {
+      const firstRect = firstEl.getBoundingClientRect();
+      const lastRect = lastEl.getBoundingClientRect();
+      if (job.steps.length === 1 || Math.abs(lastRect.left - firstRect.left) > 1) {
+        const olRect = ol.getBoundingClientRect();
+        const stepRect = stepEl.getBoundingClientRect();
+        const stepCenterInOl = stepRect.left - olRect.left + stepRect.width / 2;
+        const idealLtrLeft = Math.max(0, Math.min(maxScroll, stepCenterInOl - cw / 2));
+        return Math.max(0, Math.min(maxScroll, Math.round(maxScroll - idealLtrLeft)));
+      }
+    }
+
+    if (job.steps.length <= 1) return 0;
+    const ratio = stepIndex / (job.steps.length - 1);
+    return Math.round(maxScroll * (1 - ratio));
+  };
+
+  const locateStep = (stepId: string, smooth = false): boolean => {
+    const cw = typeof wrap.clientWidth === 'number' ? wrap.clientWidth : 0;
+    const sw = typeof wrap.scrollWidth === 'number' ? wrap.scrollWidth : 0;
+    if (cw <= 0) {
+      pendingLocateStepId = stepId;
+      return false;
+    }
+    const targetOffset = computeTargetOffsetForStep(stepId);
+    if (targetOffset === null) return false;
+    restoredOnce = true;
+    lastClientWidth = cw;
+    lastScrollWidth = sw;
+    pendingLocateStepId = null;
+    programmaticUntil = Date.now() + (smooth ? 450 : 80);
+    applyDistanceFromRight(targetOffset, smooth);
+    scrollStates?.set(job.id, {
+      offsetFromEndPx: targetOffset,
+      knownStepCount: stepCount,
+    });
+    updateNavControls(targetOffset);
+    return true;
+  };
+
+  shell.__zjLocateStep = locateStep;
+
   const syncAfterLayout = (): void => {
     const cw = typeof wrap.clientWidth === 'number' ? wrap.clientWidth : 0;
     const sw = typeof wrap.scrollWidth === 'number' ? wrap.scrollWidth : 0;
     if (cw <= 0) return;
+    if (pendingLocateStepId) {
+      const targetId = pendingLocateStepId;
+      if (locateStep(targetId, false)) {
+        return;
+      }
+      pendingLocateStepId = null;
+    }
     const maxScroll = Math.max(0, sw - cw);
     const savedOffset = scrollStates?.get(job.id)?.offsetFromEndPx ?? desiredOffsetFromEnd;
     const clamped = Math.min(maxScroll, Math.max(0, savedOffset));

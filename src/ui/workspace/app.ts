@@ -32,6 +32,7 @@ import {
   getJobDisplayName,
   resolveEffectiveLayout,
 } from '../format.ts';
+import { captureCardFocus, getActiveFocusElement, restoreCardFocus } from '../focus.ts';
 import { createIcon } from '../icons.ts';
 import {
   addStepInputToLogPayload,
@@ -108,11 +109,14 @@ export function createJobBoardApp(
     options.initialMobileHistoryMode ?? 'timeline';
   let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
   let loading = true;
+  let activeRefresh: Promise<boolean> | null = null;
+  const pendingJobIds = new Set<string>();
   const scheduleState: ScheduleViewState = createScheduleViewState(
     options.scheduleToday,
   );
   const navState = createScheduleNavigationState();
   const locateTimerRef: LocateTimerRef = { timer: null };
+  let pendingLocateTarget: { jobId: string; stepId: string } | null = null;
 
   const mediaQuery =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -168,6 +172,7 @@ export function createJobBoardApp(
   topActions.append(refreshBtn, settingsBtn);
   topbar.append(brandWrap, topActions);
   let boardAddJobBtn: HTMLButtonElement | null = null;
+  const findAddJobButton = () => boardAddJobBtn?.isConnected ? boardAddJobBtn : settingsBtn;
 
   const main = document.createElement('main');
   main.className = 'zj-app-main';
@@ -246,10 +251,32 @@ export function createJobBoardApp(
     return { ok: false, errorMessage: '保存失败，请重试。' };
   };
 
+  const setJobBusyAttributes = (jobId: string, busy: boolean): void => {
+    modulesContainer
+      .querySelectorAll<HTMLElement>(
+        `[data-job-id="${CSS.escape(jobId)}"] .zj-card-action-btn, [data-job-id="${CSS.escape(jobId)}"] [data-action="toggle-star"]`,
+      )
+      .forEach((btn) => {
+        if (busy) {
+          btn.setAttribute('aria-busy', 'true');
+        } else {
+          btn.removeAttribute('aria-busy');
+        }
+      });
+  };
+
   const runJobCommand = async (
     command: JobCommand,
     successLabel: string,
   ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    const targetJobId = command.kind !== 'create-job' ? command.jobId : null;
+    if (targetJobId) {
+      if (pendingJobIds.has(targetJobId)) {
+        return { ok: false, errorMessage: '该岗位正在保存中，请稍候。' };
+      }
+      pendingJobIds.add(targetJobId);
+      setJobBusyAttributes(targetJobId, true);
+    }
     feedbackBanner.setState({ tone: 'saving', message: '正在保存…' });
     try {
       const outcome = await store.submitJobCommand(command);
@@ -264,6 +291,11 @@ export function createJobBoardApp(
         sticky: true,
       });
       return { ok: false, errorMessage: msg };
+    } finally {
+      if (targetJobId) {
+        pendingJobIds.delete(targetJobId);
+        setJobBusyAttributes(targetJobId, false);
+      }
     }
   };
 
@@ -356,18 +388,56 @@ export function createJobBoardApp(
     },
   });
 
+  const findCardFocusFallback = (
+    jobId: string,
+    preferredAction: string,
+    stepId?: string,
+  ): HTMLElement | null => {
+    const card = modulesContainer.querySelector<HTMLElement>(
+      `[data-job-id="${CSS.escape(jobId)}"]`,
+    );
+    if (!card) {
+      return boardAddJobBtn?.isConnected ? boardAddJobBtn : settingsBtn;
+    }
+    if (stepId) {
+      const stepBtn = card.querySelector<HTMLElement>(
+        `[data-step-id="${CSS.escape(stepId)}"] [data-action="edit-step"]`,
+      );
+      if (stepBtn) return stepBtn;
+    }
+    const preferred = card.querySelector<HTMLElement>(
+      `[data-action="${CSS.escape(preferredAction)}"]`,
+    );
+    if (preferred) return preferred;
+    return (
+      card.querySelector<HTMLElement>('[data-action="open-more-menu"]') ??
+      card.querySelector<HTMLElement>('.zj-card-action-btn') ??
+      card.querySelector<HTMLElement>('button')
+    );
+  };
+
   const callbacks: JobBoardCallbacks = {
     onRequestAddJob() {
-      const returnFocus = boardAddJobBtn?.isConnected ? boardAddJobBtn : settingsBtn;
-      jobFormDialog.openCreate(returnFocus);
+      jobFormDialog.openCreate(getActiveFocusElement() ?? findAddJobButton(), findAddJobButton);
     },
     onRequestEditDetails(job) {
-      jobFormDialog.openEdit(job);
+      const trigger =
+        getActiveFocusElement() ??
+        findCardFocusFallback(job.id, 'edit-details');
+      jobFormDialog.openEdit(job, trigger, () =>
+        findCardFocusFallback(job.id, 'edit-details'),
+      );
     },
     onInspectDetails(job) {
-      detailDialog.open(job);
+      const trigger =
+        getActiveFocusElement() ??
+        findCardFocusFallback(job.id, 'inspect-details');
+      detailDialog.open(job, trigger, () =>
+        findCardFocusFallback(job.id, 'inspect-details'),
+      );
     },
     onToggleStar(job, nextStarred) {
+      if (pendingJobIds.has(job.id)) return;
       void runJobCommand(
         {
           kind: 'set-star',
@@ -379,6 +449,7 @@ export function createJobBoardApp(
       );
     },
     onCompleteCurrentStep(job, currentStep) {
+      if (pendingJobIds.has(job.id)) return;
       const payload =
         currentStep.kind === 'interview'
           ? ({ targetKind: 'interview', patch: { status: 'done' } } as const)
@@ -399,9 +470,15 @@ export function createJobBoardApp(
       );
     },
     onRequestAddStep(job) {
-      stepFormDialog.openCreate(job);
+      const trigger =
+        getActiveFocusElement() ??
+        findCardFocusFallback(job.id, 'open-more-menu');
+      stepFormDialog.openCreate(job, trigger, () =>
+        findCardFocusFallback(job.id, 'open-more-menu'),
+      );
     },
     onSubmitNewStep(job, input) {
+      if (pendingJobIds.has(job.id)) return;
       void runJobCommand(
         {
           kind: 'log-step',
@@ -414,9 +491,15 @@ export function createJobBoardApp(
       );
     },
     onRequestEditStep(job, targetStep) {
-      stepFormDialog.openEdit(job, targetStep);
+      const trigger =
+        getActiveFocusElement() ??
+        findCardFocusFallback(job.id, 'edit-step', targetStep.id);
+      stepFormDialog.openEdit(job, targetStep, trigger, () =>
+        findCardFocusFallback(job.id, 'edit-step', targetStep.id),
+      );
     },
     async onRemoveLatestStep(job, latestStep) {
+      if (pendingJobIds.has(job.id)) return false;
       const result = await runJobCommand(
         {
           kind: 'remove-latest-step',
@@ -429,6 +512,7 @@ export function createJobBoardApp(
       return result.ok;
     },
     onSetResult(job, result) {
+      if (pendingJobIds.has(job.id)) return;
       if (result === null) {
         void runJobCommand(
           {
@@ -456,7 +540,7 @@ export function createJobBoardApp(
 
   const handleSavePreferencesPatch = async (
     patch: PreferencesPatch,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     feedbackBanner.setState({ tone: 'saving', message: '正在保存布局偏好…' });
     try {
       const outcome = await store.savePreferences(patch);
@@ -467,7 +551,9 @@ export function createJobBoardApp(
           message: formatCommandSaveSuccess(store.mode, '开始页布局已更新'),
         });
         renderModules();
-      } else if (outcome.status === 'unconfirmed') {
+        return true;
+      }
+      if (outcome.status === 'unconfirmed') {
         feedbackBanner.setState({
           tone: 'unknown',
           message: '未确认是否保存，请刷新查看',
@@ -487,12 +573,14 @@ export function createJobBoardApp(
           sticky: true,
         });
       }
+      return false;
     } catch (err) {
       feedbackBanner.setState({
         tone: 'failed',
         message: err instanceof Error ? err.message : '保存布局偏好失败。',
         sticky: true,
       });
+      return false;
     }
   };
 
@@ -537,12 +625,21 @@ export function createJobBoardApp(
       const outcome = await store.importBackup(parsed);
       const message = formatImportOutcomeMessage(outcome);
       if (outcome.status === 'confirmed') {
-        await refresh();
-        feedbackBanner.setState({
-          tone: 'saved',
-          message: formatCommandSaveSuccess(store.mode, '备份已恢复'),
-        });
-        return { ok: true, message };
+        // A read started before the import may still carry the empty board.
+        if (activeRefresh) await activeRefresh;
+        const refreshed = await refresh();
+        if (refreshed) {
+          feedbackBanner.setState({
+            tone: 'saved',
+            message: formatCommandSaveSuccess(store.mode, '备份已恢复'),
+          });
+        }
+        return {
+          ok: true,
+          message: refreshed
+            ? message
+            : `${message} 但重读看板失败，请点击「刷新查看」。`,
+        };
       }
       if (outcome.status === 'unconfirmed') {
         feedbackBanner.setState({
@@ -609,12 +706,14 @@ export function createJobBoardApp(
     const device = getActiveDevice();
     const needsSwitch = navState.activePage !== 'board';
     if (needsSwitch) {
+      pendingLocateTarget = { jobId, stepId };
       navState.activePage = normalizePageForDevice(
         'board',
         device,
         hasInlineCalendar(device),
       );
       renderModules();
+      pendingLocateTarget = null;
     }
 
     const focusNow = () => {
@@ -715,7 +814,7 @@ export function createJobBoardApp(
         sectionAddBtn.dataset.action = 'add-job';
         sectionAddBtn.append(createIcon('plus'), document.createTextNode('添加岗位'));
         sectionAddBtn.addEventListener('click', () =>
-          jobFormDialog.openCreate(sectionAddBtn),
+          jobFormDialog.openCreate(sectionAddBtn, findAddJobButton),
         );
         boardAddJobBtn = sectionAddBtn;
 
@@ -729,10 +828,15 @@ export function createJobBoardApp(
             menuContainer: 'sheet',
             jobs,
             callbacks,
+            locateTarget: pendingLocateTarget,
           });
           jobsSection.append(mobileBoard.element);
         } else {
-          desktopBoard.update({ jobs, callbacks });
+          desktopBoard.update({
+            jobs,
+            callbacks,
+            locateTarget: pendingLocateTarget,
+          });
           jobsSection.append(desktopBoard.element);
         }
 
@@ -773,6 +877,7 @@ export function createJobBoardApp(
       onImport: handleImportBackup,
     });
 
+    const cardFocus = captureCardFocus(modulesContainer);
     workspaceHost.innerHTML = '';
 
     if (loading) {
@@ -811,8 +916,8 @@ export function createJobBoardApp(
       return;
     }
 
-    const hasVisibleModules = renderBoardModules(activeDevice);
-    if (inlineCalendar && hasVisibleModules) {
+    renderBoardModules(activeDevice);
+    if (inlineCalendar) {
       const grid = document.createElement('div');
       grid.className = 'zj-workspace-grid is-desktop-board';
       const primaryCol = document.createElement('div');
@@ -829,10 +934,13 @@ export function createJobBoardApp(
     } else {
       workspaceHost.append(modulesContainer);
     }
+    restoreCardFocus(modulesContainer, cardFocus);
   };
 
-  const refresh = async (): Promise<void> => {
+  const readBoard = async (): Promise<boolean> => {
     refreshBtn.disabled = true;
+    feedbackBanner.setRefreshing(true);
+    let allReadsOk = false;
     try {
       const [jobsRes, prefsRes] = await Promise.all([
         store.listJobs(),
@@ -840,7 +948,17 @@ export function createJobBoardApp(
       ]);
       loading = false;
 
-      if (!jobsRes.ok) {
+      if (!jobsRes.ok && !prefsRes.ok) {
+        feedbackBanner.setState({
+          tone: 'failed',
+          message: `${formatReadFailureMessage(jobsRes.failure)}；布局偏好读取失败：${formatReadFailureMessage(prefsRes.failure)}`,
+          allowRefresh: true,
+          sticky: true,
+        });
+      } else if (!jobsRes.ok) {
+        if (prefsRes.ok) {
+          preferences = prefsRes.value;
+        }
         feedbackBanner.setState({
           tone: 'failed',
           message: formatReadFailureMessage(jobsRes.failure),
@@ -851,17 +969,19 @@ export function createJobBoardApp(
         jobs = jobsRes.value.map(domainJobToCardData);
         if (prefsRes.ok) {
           preferences = prefsRes.value;
+          allReadsOk = true;
+          // Preserve unresolved failed/unknown/conflict alert across active refresh!
+          feedbackBanner.onRefreshAcknowledge('（已重读最新记录，请核对当前状态）');
         } else {
           feedbackBanner.setState({
             tone: 'failed',
-            message: formatReadFailureMessage(prefsRes.failure),
+            message: `布局偏好读取失败：${formatReadFailureMessage(prefsRes.failure)}`,
             allowRefresh: true,
             sticky: true,
           });
         }
-        // Preserve unresolved failed/unknown/conflict alert across active refresh!
-        feedbackBanner.onRefreshAcknowledge('（已重读最新记录，请核对当前状态）');
       }
+      return allReadsOk;
     } catch (err) {
       loading = false;
       feedbackBanner.setState({
@@ -870,10 +990,19 @@ export function createJobBoardApp(
         allowRefresh: true,
         sticky: true,
       });
+      return false;
     } finally {
       refreshBtn.disabled = false;
+      feedbackBanner.setRefreshing(false);
       renderModules();
     }
+  };
+
+  const refresh = (): Promise<boolean> => {
+    activeRefresh ??= readBoard().finally(() => {
+      activeRefresh = null;
+    });
+    return activeRefresh;
   };
 
   refreshBtn.addEventListener('click', () => {
@@ -907,7 +1036,9 @@ export function createJobBoardApp(
   void refresh();
 
   return {
-    refresh,
+    refresh: async () => {
+      await refresh();
+    },
     getJobs: () => jobs,
     getPreferences: () => preferences,
     getMobileHistoryMode: () => mobileHistoryMode,

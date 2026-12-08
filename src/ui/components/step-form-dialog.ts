@@ -45,11 +45,16 @@ export type StepFormSubmitPayload =
 
 export interface StepFormDialogHandle {
   dialog: HTMLDialogElement;
-  openCreate: (job: JobCardData, trigger?: HTMLElement | null) => void;
+  openCreate: (
+    job: JobCardData,
+    trigger?: HTMLElement | null,
+    fallbackFocus?: (() => HTMLElement | null) | null,
+  ) => void;
   openEdit: (
     job: JobCardData,
     targetStep: JobStep,
     trigger?: HTMLElement | null,
+    fallbackFocus?: (() => HTMLElement | null) | null,
   ) => void;
   setSubmitting: (submitting: boolean) => void;
   showError: (message: string) => void;
@@ -237,6 +242,7 @@ export function createStepFormDialog(
   let boundEditable = true;
   let boundStepPrimary = '';
   let lastTrigger: HTMLElement | null = null;
+  let lastFallbackFocus: (() => HTMLElement | null) | null = null;
   let submitting = false;
 
   const syncVisibility = (): void => {
@@ -293,8 +299,13 @@ export function createStepFormDialog(
   const close = (): void => {
     if (dialog.open) dialog.close();
     setSubmitting(false);
-    lastTrigger?.focus({ preventScroll: true });
+    const target =
+      lastTrigger && lastTrigger.isConnected
+        ? lastTrigger
+        : lastFallbackFocus?.() ?? null;
+    target?.focus({ preventScroll: true });
     lastTrigger = null;
+    lastFallbackFocus = null;
   };
 
   kindSelect.addEventListener('change', syncVisibility);
@@ -320,6 +331,7 @@ export function createStepFormDialog(
       const parsedTime = buildDeadlineFromInputs(dateInput.value, clockInput.value);
       if (!parsedTime.ok) {
         showError(parsedTime.error);
+        dateInput.focus();
         return;
       }
       timeVal = deadlineToStepTime(parsedTime.value);
@@ -398,7 +410,7 @@ export function createStepFormDialog(
 
   return {
     dialog,
-    openCreate(job, trigger) {
+    openCreate(job, trigger, fallbackFocus) {
       mode = 'create';
       boundJobId = job.id;
       boundExpectedVersion = job.version;
@@ -407,6 +419,7 @@ export function createStepFormDialog(
       boundEditable = true;
       boundStepPrimary = '';
       lastTrigger = trigger ?? null;
+      lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       kindSelect.value = 'interview';
       const defaultRound = inferNextInterviewRound(job.steps);
@@ -425,7 +438,7 @@ export function createStepFormDialog(
       if (!dialog.open) dialog.showModal();
       kindSelect.focus({ preventScroll: true });
     },
-    openEdit(job, targetStep, trigger) {
+    openEdit(job, targetStep, trigger, fallbackFocus) {
       mode = 'edit';
       boundJobId = job.id;
       boundExpectedVersion = job.version;
@@ -435,6 +448,7 @@ export function createStepFormDialog(
       boundEditable = isEditableStepKind(targetStep.kind);
       boundStepPrimary = formatStepTitle(targetStep).primary;
       lastTrigger = trigger ?? null;
+      lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       kindSelect.value = targetStep.kind;
       withdrawBtn.textContent = `撤回末步（${boundStepPrimary}）`;

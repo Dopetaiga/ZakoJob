@@ -1,3 +1,5 @@
+import type { TimelineShellElement } from '../components/job-timeline.ts';
+import { getActiveFocusElement } from '../focus.ts';
 import { createIcon } from '../icons.ts';
 
 export type SchedulePageId = 'board' | 'calendar' | 'timeline';
@@ -67,6 +69,11 @@ export function createScheduleNavBar(
   let current = initialOptions;
 
   const render = (): void => {
+    const active = getActiveFocusElement();
+    const focusedPage =
+      active && typeof nav.contains === 'function' && nav.contains(active)
+        ? active.dataset.page ?? null
+        : null;
     nav.innerHTML = '';
     const hasInlineCalendar =
       current.inlineCalendar ?? current.device === 'desktop';
@@ -95,6 +102,14 @@ export function createScheduleNavBar(
         current.onSelectPage(item.id);
       });
       nav.append(btn);
+    }
+
+    if (focusedPage) {
+      const target =
+        nav.querySelector<HTMLButtonElement>(
+          `[data-page="${CSS.escape(focusedPage)}"]`,
+        ) ?? nav.querySelector<HTMLButtonElement>('.zj-view-tab.is-active');
+      target?.focus({ preventScroll: true });
     }
   };
 
@@ -168,7 +183,9 @@ export function locateJobAndStep(
   if (stepEl) {
     stepEl.classList.add('is-located');
     stepEl.dataset.located = 'true';
-    if (typeof stepEl.scrollIntoView === 'function') {
+    const timelineShell = stepEl.closest<TimelineShellElement>('.zj-timeline-shell');
+    const locatedByTimeline = timelineShell?.__zjLocateStep?.(stepId, false) ?? false;
+    if (!locatedByTimeline && typeof stepEl.scrollIntoView === 'function') {
       stepEl.scrollIntoView({
         behavior: 'smooth',
         block: 'nearest',

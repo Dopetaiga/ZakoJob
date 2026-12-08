@@ -102,3 +102,98 @@ test('边界长文本 @ 1024px：桌面卡无溢出、时间线从最新滑到�
   expect((await rail.evaluate(overlaps))[0]).toBe(true);
   await expectNoHorizontalOverflow(page);
 });
+
+test('一致性修正：手机共用时间线17px、底部面板贴底与44px触控、820px操作列不压住时间线', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.demoUrl);
+  await page.evaluate(async () => {
+    const mobileModule = '/src/ui/components/mobile-job-card.ts';
+    const samplesModule = '/src/ui/demo/sample-jobs.ts';
+    const { createMobileJobBoard } = await import(mobileModule);
+    const { createDesignBaselineJobs, createEdgeCaseJobs } = await import(samplesModule);
+    document.body.replaceChildren(
+      createMobileJobBoard({
+        mode: 'timeline',
+        menuContainer: 'sheet',
+        jobs: [...createDesignBaselineJobs(), ...createEdgeCaseJobs()],
+        callbacks: {
+          onRequestAddStep() {},
+          onRequestEditDetails() {},
+          onSetResult() {},
+        },
+      }).element,
+    );
+  });
+
+  // 1. 手机共用时间线待面试时间为 17px，回到最新固定靠右，触控目标 >= 44px
+  const qingheTime = page.locator('[data-job-id="qinghe"] [data-step-id="qinghe-s3"] .zj-step-time');
+  await expect(qingheTime).toHaveCSS('font-size', '17px');
+
+  const edgeCard = page.locator('[data-job-id="edge-long"]').first();
+  const rail = edgeCard.locator('.zj-timeline-wrap');
+  await rail.evaluate((el) => {
+    el.scrollLeft = -el.scrollWidth;
+  });
+  const latestBtn = edgeCard.locator('[data-action="timeline-latest"]');
+  await expect(latestBtn).toBeVisible();
+  const shellBox = await edgeCard.locator('.zj-timeline-shell').boundingBox();
+  const latestBox = await latestBtn.boundingBox();
+  expect(shellBox && latestBox).toBeTruthy();
+  expect(latestBox!.height).toBeGreaterThanOrEqual(44);
+  expect(latestBox!.x).toBeGreaterThan(shellBox!.x + shellBox!.width / 2);
+
+  // 2. 底部面板贴合视口底边、aria-modal="true"、内部按钮 >= 44px
+  await edgeCard.locator('[data-action="open-more-menu"]').click();
+  const sheet = page.locator('.zj-menu-sheet');
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toHaveAttribute('aria-modal', 'true');
+  const sheetBox = await sheet.boundingBox();
+  expect(sheetBox).toBeTruthy();
+  expect(Math.abs(sheetBox!.y + sheetBox!.height - 844)).toBeLessThanOrEqual(1);
+  const closeBox = await sheet.locator('.zj-menu-close').boundingBox();
+  const actionBox = await sheet.locator('.zj-menu-action').first().boundingBox();
+  expect(closeBox!.width).toBeGreaterThanOrEqual(44);
+  expect(closeBox!.height).toBeGreaterThanOrEqual(44);
+  expect(actionBox!.height).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press('Escape');
+
+  // 3. 桌面 <=850px 容器断点下「标记笔试已完成」不向左覆盖时间线
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.evaluate(async () => {
+    const desktopModule = '/src/ui/components/desktop-job-card.ts';
+    const { createDesktopJobBoard } = await import(desktopModule);
+    const wrap = document.createElement('div');
+    wrap.style.width = '754px';
+    wrap.append(
+      createDesktopJobBoard({
+        jobs: [
+          {
+            id: 'assess-narrow',
+            version: 1,
+            company: '云起实验室',
+            position: 'AI Infra 研发工程师',
+            starred: false,
+            result: null,
+            steps: [
+              { id: 's1', kind: 'applied' },
+              {
+                id: 's2',
+                kind: 'assessment',
+                completed: false,
+                deadline: { precision: 'datetime', date: '2026-12-01', time: '23:59' },
+              },
+            ],
+          },
+        ],
+      }).element,
+    );
+    document.body.replaceChildren(wrap);
+  });
+  const card = page.locator('[data-job-id="assess-narrow"]');
+  const timelineShellBox = await card.locator('.zj-timeline-shell').boundingBox();
+  const completeBtnBox = await card.locator('[data-action="complete-assessment"]').boundingBox();
+  expect(timelineShellBox && completeBtnBox).toBeTruthy();
+  expect(completeBtnBox!.x).toBeGreaterThanOrEqual(
+    timelineShellBox!.x + timelineShellBox!.width - 1,
+  );
+});

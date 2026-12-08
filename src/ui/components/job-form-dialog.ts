@@ -25,8 +25,15 @@ export type JobFormSubmitPayload =
 
 export interface JobFormDialogHandle {
   dialog: HTMLDialogElement;
-  openCreate: (trigger?: HTMLElement | null) => void;
-  openEdit: (job: JobCardData, trigger?: HTMLElement | null) => void;
+  openCreate: (
+    trigger?: HTMLElement | null,
+    fallbackFocus?: (() => HTMLElement | null) | null,
+  ) => void;
+  openEdit: (
+    job: JobCardData,
+    trigger?: HTMLElement | null,
+    fallbackFocus?: (() => HTMLElement | null) | null,
+  ) => void;
   setSubmitting: (submitting: boolean) => void;
   showError: (message: string) => void;
   close: () => void;
@@ -148,6 +155,7 @@ export function createJobFormDialog(
   let boundJobId = '';
   let boundExpectedVersion = 1;
   let lastTrigger: HTMLElement | null = null;
+  let lastFallbackFocus: (() => HTMLElement | null) | null = null;
   let submitting = false;
 
   const syncModeFields = (): void => {
@@ -172,8 +180,13 @@ export function createJobFormDialog(
   const close = (): void => {
     if (dialog.open) dialog.close();
     setSubmitting(false);
-    lastTrigger?.focus({ preventScroll: true });
+    const target =
+      lastTrigger && lastTrigger.isConnected
+        ? lastTrigger
+        : lastFallbackFocus?.() ?? null;
+    target?.focus({ preventScroll: true });
     lastTrigger = null;
+    lastFallbackFocus = null;
   };
 
   const onBackdrop = (e: MouseEvent): void => {
@@ -210,6 +223,13 @@ export function createJobFormDialog(
 
     if (!normalizedUrl && !(company && position)) {
       showError('请填写有效的招聘链接，或同时填写公司和职位名。');
+      if (!company) {
+        companyInput.focus();
+      } else if (!position) {
+        positionInput.focus();
+      } else {
+        urlInput.focus();
+      }
       return;
     }
 
@@ -264,11 +284,12 @@ export function createJobFormDialog(
 
   return {
     dialog,
-    openCreate(trigger) {
+    openCreate(trigger, fallbackFocus) {
       mode = 'create';
       boundJobId = newId('job');
       boundExpectedVersion = 1;
       lastTrigger = trigger ?? null;
+      lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       hint.hidden = false;
       titleEl.textContent = '添加岗位';
@@ -278,11 +299,12 @@ export function createJobFormDialog(
       if (!dialog.open) dialog.showModal();
       urlInput.focus({ preventScroll: true });
     },
-    openEdit(job, trigger) {
+    openEdit(job, trigger, fallbackFocus) {
       mode = 'edit';
       boundJobId = job.id;
       boundExpectedVersion = job.version;
       lastTrigger = trigger ?? null;
+      lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       hint.hidden = true;
       titleEl.textContent = `编辑资料 · ${getJobDisplayName(job)}`;
@@ -311,7 +333,11 @@ export function createJobFormDialog(
 
 export interface JobDetailDialogHandle {
   dialog: HTMLDialogElement;
-  open: (job: JobCardData, trigger?: HTMLElement | null) => void;
+  open: (
+    job: JobCardData,
+    trigger?: HTMLElement | null,
+    fallbackFocus?: (() => HTMLElement | null) | null,
+  ) => void;
   close: () => void;
   destroy: () => void;
 }
@@ -345,10 +371,16 @@ export function createJobDetailDialog(): JobDetailDialogHandle {
   dialog.append(heading, body, actions);
 
   let lastTrigger: HTMLElement | null = null;
+  let lastFallbackFocus: (() => HTMLElement | null) | null = null;
   const close = (): void => {
     if (dialog.open) dialog.close();
-    lastTrigger?.focus({ preventScroll: true });
+    const target =
+      lastTrigger && lastTrigger.isConnected
+        ? lastTrigger
+        : lastFallbackFocus?.() ?? null;
+    target?.focus({ preventScroll: true });
     lastTrigger = null;
+    lastFallbackFocus = null;
   };
 
   const makeDetailRow = (label: string, valueEl: HTMLElement): HTMLElement => {
@@ -373,8 +405,9 @@ export function createJobDetailDialog(): JobDetailDialogHandle {
 
   return {
     dialog,
-    open(job, trigger) {
+    open(job, trigger, fallbackFocus) {
       lastTrigger = trigger ?? null;
+      lastFallbackFocus = fallbackFocus ?? null;
       titleEl.textContent = getJobDisplayName(job);
       body.innerHTML = '';
 

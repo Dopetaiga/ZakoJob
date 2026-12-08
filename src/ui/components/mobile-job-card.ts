@@ -3,6 +3,11 @@ import {
   type TimelineScrollState,
 } from './job-timeline.ts';
 import {
+  captureCardFocus,
+  handleFocusTrapTab,
+  restoreCardFocus,
+} from '../focus.ts';
+import {
   formatStepInlineText,
   formatStepTitle,
   formatUrlDisplay,
@@ -27,13 +32,18 @@ import type {
   MobileMenuContainer,
 } from '../types';
 import { createEmptyBoardState } from './empty-state';
-import { createCardActionsGroup, createMoreMenu } from './progress-menu';
+import {
+  createCardActionsGroup,
+  createMoreMenu,
+  createOutcomeMenu,
+} from './progress-menu';
 
 export interface MobileJobBoardOptions {
   mode: MobileHistoryMode;
   jobs?: readonly JobCardData[];
   callbacks?: JobBoardCallbacks;
   menuContainer?: MobileMenuContainer;
+  locateTarget?: { jobId: string; stepId: string } | null;
   emptyTitle?: string;
   emptyDescription?: string;
 }
@@ -124,6 +134,8 @@ export function createMobileJobBoard(
   const timelineCleanups: Array<() => void> = [];
   const trackLastWidth = new WeakMap<HTMLElement, number>();
   let openMenuJobId: string | null = null;
+  let openMenuKind: 'more' | 'outcome' | null = null;
+  let pendingFocusMenu = false;
   let sheetBackdropEl: HTMLElement | null = null;
   let resizeObserver: ResizeObserver | null = null;
 
@@ -148,14 +160,20 @@ export function createMobileJobBoard(
   const closeMenu = (restoreFocusForJobId?: string): void => {
     if (openMenuJobId === null && !sheetBackdropEl) return;
     const prevJobId = openMenuJobId;
+    const prevKind = openMenuKind;
     openMenuJobId = null;
+    openMenuKind = null;
     closeSheet();
     render();
     const targetJobId = restoreFocusForJobId ?? prevJobId;
     if (targetJobId) {
+      const actionSel =
+        prevKind === 'outcome'
+          ? '[data-action="open-outcome-menu"]'
+          : '[data-action="open-more-menu"]';
       root
         .querySelector<HTMLButtonElement>(
-          `[data-job-id="${CSS.escape(targetJobId)}"] [data-action="open-more-menu"]`,
+          `[data-job-id="${CSS.escape(targetJobId)}"] ${actionSel}`,
         )
         ?.focus({ preventScroll: true });
     }
@@ -289,7 +307,7 @@ export function createMobileJobBoard(
         anchor.append(
           createIcon('link'),
           document.createTextNode(formatUrlDisplay(safeUrl)),
-          createIcon('external-link'),
+          createIcon('arrow-up-right'),
         );
         linkRow.append(anchor);
       } else {
@@ -316,38 +334,41 @@ export function createMobileJobBoard(
       roleEl.className = 'zj-mobile-role';
       roleEl.textContent = job.position.trim() || '职位待补充';
       heading.append(companyRow, roleEl);
+    }
 
-      if (safeUrl || hasMetadata(job)) {
-        const metaLine = document.createElement('div');
-        metaLine.className = 'zj-meta-line';
-        const parts: string[] = [];
-        if (job.location?.trim()) parts.push(job.location.trim());
-        if (job.salary?.trim()) parts.push(job.salary.trim());
-        if (parts.length > 0) {
-          const span = document.createElement('span');
-          span.textContent = parts.join(' · ');
-          metaLine.append(span);
-        }
-        if (safeUrl) {
-          const originLink = document.createElement('a');
-          originLink.className = 'zj-inline-link';
-          originLink.href = safeUrl;
-          originLink.target = '_blank';
-          originLink.rel = 'noopener noreferrer';
-          originLink.append(
-            document.createTextNode(formatUrlDisplay(safeUrl)),
-            createIcon('arrow-up-right'),
-          );
-          metaLine.append(originLink);
-        }
-        if (job.jd?.trim() && callbacks?.onInspectDetails) {
-          const detailBtn = document.createElement('button');
-          detailBtn.type = 'button';
-          detailBtn.className = 'zj-text-btn';
-          detailBtn.textContent = '查看 JD';
-          detailBtn.addEventListener('click', () => callbacks.onInspectDetails?.(job));
-          metaLine.append(detailBtn);
-        }
+    if (hasMetadata(job) || (!linkOnly && Boolean(safeUrl))) {
+      const metaLine = document.createElement('div');
+      metaLine.className = 'zj-meta-line';
+      const parts: string[] = [];
+      if (job.location?.trim()) parts.push(job.location.trim());
+      if (job.salary?.trim()) parts.push(job.salary.trim());
+      if (parts.length > 0) {
+        const span = document.createElement('span');
+        span.textContent = parts.join(' · ');
+        metaLine.append(span);
+      }
+      if (!linkOnly && safeUrl) {
+        const originLink = document.createElement('a');
+        originLink.className = 'zj-inline-link';
+        originLink.href = safeUrl;
+        originLink.target = '_blank';
+        originLink.rel = 'noopener noreferrer';
+        originLink.append(
+          document.createTextNode(formatUrlDisplay(safeUrl)),
+          createIcon('arrow-up-right'),
+        );
+        metaLine.append(originLink);
+      }
+      if (job.jd?.trim() && callbacks?.onInspectDetails) {
+        const detailBtn = document.createElement('button');
+        detailBtn.type = 'button';
+        detailBtn.className = 'zj-text-btn';
+        detailBtn.dataset.action = 'inspect-details';
+        detailBtn.textContent = '查看 JD';
+        detailBtn.addEventListener('click', () => callbacks.onInspectDetails?.(job));
+        metaLine.append(detailBtn);
+      }
+      if (metaLine.childNodes.length > 0) {
         heading.append(metaLine);
       }
     }
@@ -378,10 +399,13 @@ export function createMobileJobBoard(
       emptyBox.textContent = '尚未登记进展';
       card.append(emptyBox);
     } else if (mode === 'timeline') {
+      const locateTarget = currentOptions.locateTarget;
       card.append(
         createJobTimeline(job, callbacks, {
           scrollStates: timelineScrollStates,
           registerCleanup: (fn) => timelineCleanups.push(fn),
+          initialLocateStepId:
+            locateTarget && locateTarget.jobId === job.id ? locateTarget.stepId : null,
         }),
       );
     } else if (mode === 'swipe' && steps.length > 1) {
@@ -498,11 +522,13 @@ export function createMobileJobBoard(
     }
 
     // Footer: contextual quick actions + 其他进展 + 结束申请 (outcome sheet on mobile)
-    const toggleMoreMenu = (): void => {
-      if (openMenuJobId === job.id) {
+    const toggleMenu = (kind: 'more' | 'outcome'): void => {
+      if (openMenuJobId === job.id && openMenuKind === kind) {
         closeMenu(job.id);
       } else {
         openMenuJobId = job.id;
+        openMenuKind = kind;
+        pendingFocusMenu = true;
         render();
       }
     };
@@ -510,8 +536,10 @@ export function createMobileJobBoard(
     const actionGroup = createCardActionsGroup({
       job,
       callbacks,
-      isMoreMenuOpen: isMenuOpen,
-      onOpenMoreMenu: toggleMoreMenu,
+      isMoreMenuOpen: isMenuOpen && openMenuKind === 'more',
+      isOutcomeMenuOpen: isMenuOpen && openMenuKind === 'outcome',
+      onOpenMoreMenu: () => toggleMenu('more'),
+      onOpenOutcomeMenu: () => toggleMenu('outcome'),
       className: 'zj-mobile-actions',
     });
 
@@ -580,12 +608,20 @@ export function createMobileJobBoard(
 
     // Inline "更多" menu
     if (isMenuOpen && (currentOptions.menuContainer ?? 'inline') === 'inline') {
-      const menu = createMoreMenu({
-        job,
-        callbacks,
-        variant: 'inline',
-        onClose: () => closeMenu(job.id),
-      });
+      const menu =
+        openMenuKind === 'outcome'
+          ? createOutcomeMenu({
+              job,
+              callbacks,
+              variant: 'inline',
+              onClose: () => closeMenu(job.id),
+            })
+          : createMoreMenu({
+              job,
+              callbacks,
+              variant: 'inline',
+              onClose: () => closeMenu(job.id),
+            });
       card.append(menu);
     }
 
@@ -593,6 +629,7 @@ export function createMobileJobBoard(
   };
 
   const render = (): void => {
+    const focusSnap = pendingFocusMenu ? null : captureCardFocus(root);
     resizeObserver?.disconnect();
     clearTimelineCleanups();
     closeSheet();
@@ -600,6 +637,12 @@ export function createMobileJobBoard(
 
     const jobs = currentOptions.jobs ?? [];
     syncSwipeDefaults(jobs);
+
+    if (openMenuJobId && !jobs.some((j) => j.id === openMenuJobId)) {
+      openMenuJobId = null;
+      openMenuKind = null;
+      pendingFocusMenu = false;
+    }
 
     if (jobs.length === 0) {
       root.append(
@@ -622,24 +665,54 @@ export function createMobileJobBoard(
     root.append(list);
 
     // Optional bottom sheet container when menuContainer === 'sheet'
+    let openedMenuEl: HTMLElement | null = null;
     if (openMenuJobId && currentOptions.menuContainer === 'sheet') {
       const targetJob = sorted.find((j) => j.id === openMenuJobId);
       if (targetJob) {
+        list.inert = true;
+        list.setAttribute('aria-hidden', 'true');
         const backdrop = document.createElement('div');
         backdrop.className = 'zj-menu-sheet-backdrop';
         backdrop.addEventListener('click', (e) => {
           if (e.target === backdrop) closeMenu(targetJob.id);
         });
-        const menu = createMoreMenu({
-          job: targetJob,
-          callbacks: currentOptions.callbacks,
-          variant: 'sheet',
-          onClose: () => closeMenu(targetJob.id),
+        const menu =
+          openMenuKind === 'outcome'
+            ? createOutcomeMenu({
+                job: targetJob,
+                callbacks: currentOptions.callbacks,
+                variant: 'sheet',
+                onClose: () => closeMenu(targetJob.id),
+              })
+            : createMoreMenu({
+                job: targetJob,
+                callbacks: currentOptions.callbacks,
+                variant: 'sheet',
+                onClose: () => closeMenu(targetJob.id),
+              });
+        menu.setAttribute('aria-modal', 'true');
+        backdrop.addEventListener('keydown', (e) => {
+          handleFocusTrapTab(menu, e);
         });
         backdrop.append(menu);
         sheetBackdropEl = backdrop;
         root.append(backdrop);
+        openedMenuEl = menu;
       }
+    } else if (openMenuJobId) {
+      openedMenuEl = root.querySelector<HTMLElement>(
+        `[data-job-id="${CSS.escape(openMenuJobId)}"] .zj-menu-inline`,
+      );
+    }
+
+    if (pendingFocusMenu) {
+      pendingFocusMenu = false;
+      const focusTarget =
+        openedMenuEl?.querySelector<HTMLButtonElement>('.zj-menu-action') ??
+        openedMenuEl?.querySelector<HTMLButtonElement>('button');
+      focusTarget?.focus({ preventScroll: true });
+    } else if (!openedMenuEl) {
+      restoreCardFocus(root, focusSnap);
     }
 
     // Initialize swipe tracks to latest (or preserved viewing index)
@@ -702,6 +775,16 @@ export function createMobileJobBoard(
   return {
     element: root,
     update(nextOptions: MobileJobBoardOptions) {
+      if (
+        nextOptions.mode !== currentOptions.mode ||
+        nextOptions.menuContainer !== currentOptions.menuContainer ||
+        (openMenuJobId && !(nextOptions.jobs ?? []).some((j) => j.id === openMenuJobId))
+      ) {
+        openMenuJobId = null;
+        openMenuKind = null;
+        pendingFocusMenu = false;
+        closeSheet();
+      }
       currentOptions = { ...nextOptions };
       render();
     },

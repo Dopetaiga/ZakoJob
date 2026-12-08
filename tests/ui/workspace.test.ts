@@ -29,9 +29,24 @@ import {
   updateOfferStep,
   type Job,
 } from '../../src/domain/index.ts';
+import { createAgendaSection } from '../../src/ui/components/agenda-section.ts';
 import { createDesktopJobBoard } from '../../src/ui/components/desktop-job-card.ts';
+import {
+  createJobTimeline,
+  type TimelineScrollState,
+} from '../../src/ui/components/job-timeline.ts';
+import { createJobFormDialog } from '../../src/ui/components/job-form-dialog.ts';
 import { createMobileJobBoard } from '../../src/ui/components/mobile-job-card.ts';
-import { createSettingsDialog } from '../../src/ui/components/settings-about.ts';
+import {
+  createCalendarView,
+  createScheduleTimelineView,
+  createScheduleViewState,
+} from '../../src/ui/components/schedule-views.ts';
+import {
+  createBackupPanel,
+  createLayoutPreferencesPanel,
+  createSettingsDialog,
+} from '../../src/ui/components/settings-about.ts';
 import { createStepFormDialog } from '../../src/ui/components/step-form-dialog.ts';
 import { createDesignBaselineJobs } from '../../src/ui/demo/sample-jobs.ts';
 import {
@@ -104,10 +119,16 @@ class MockElement extends MockNode {
   classList: MockClassList;
   children: MockElement[] = [];
   childNodes: MockNode[] = [];
-  style: Record<string, string> = {};
+  style: Record<string, unknown> & { setProperty(name: string, val: string): void } = {
+    setProperty(name: string, val: string) {
+      this[name] = val;
+    },
+  };
   listeners = new Map<string, Array<(e: unknown) => void>>();
   hidden = false;
   disabled = false;
+  inert = false;
+  tabIndex = 0;
   open = false;
   checked = false;
   value = '';
@@ -119,6 +140,7 @@ class MockElement extends MockNode {
   noValidate = false;
   accept = '';
   clientWidth = 360;
+  scrollWidth = 360;
   scrollLeft = 0;
   offsetWidth = 250;
   offsetHeight = 240;
@@ -162,6 +184,10 @@ class MockElement extends MockNode {
   }
   getAttribute(name: string) {
     return this.attrs.get(name) ?? null;
+  }
+  removeAttribute(name: string) {
+    this.attrs.delete(name);
+    if (name === 'class') this.classList.setFromString('');
   }
   append(...nodes: Array<MockNode | string>) {
     for (const node of nodes) {
@@ -214,7 +240,10 @@ class MockElement extends MockNode {
   click() {
     this.dispatch('click');
   }
-  focus() {}
+  focus() {
+    const doc = (globalThis as { document?: { activeElement?: unknown } }).document;
+    if (doc) doc.activeElement = this;
+  }
   showModal() {
     this.open = true;
   }
@@ -256,13 +285,17 @@ class MockElement extends MockNode {
         if (val === undefined ? actual === undefined : actual !== val) return false;
       } else {
         const actual =
-          this.attrs.get(key!) ?? (key === 'name' ? this.name : undefined);
+          this.attrs.get(key!) ??
+          (key === 'name' ? this.name : key === 'type' ? this.type : undefined);
         if (val === undefined ? actual === undefined : actual !== val) return false;
       }
     }
     return true;
   }
   private matchesSelector(sel: string): boolean {
+    if (sel.includes(',')) {
+      return sel.split(',').some((s) => this.matchesSelector(s.trim()));
+    }
     const parts = sel.trim().split(/\s+/);
     if (parts.length === 1) return this.matchesSimple(parts[0]!);
     const last = parts[parts.length - 1]!;
@@ -297,6 +330,14 @@ class MockElement extends MockNode {
     }
     return null;
   }
+  contains(node: MockNode | null): boolean {
+    let cur: MockNode | null = node;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
 }
 
 function installDomGlobals(): void {
@@ -305,6 +346,7 @@ function installDomGlobals(): void {
   doc.createElementNS = (_ns: string, tag: string) => new MockElement(tag);
   doc.createTextNode = (text: string) => new MockTextNode(text);
   doc.body = new MockElement('body');
+  doc.activeElement = doc.body;
 
   Object.assign(globalThis, {
     document: doc,
@@ -314,8 +356,8 @@ function installDomGlobals(): void {
       innerHeight: 800,
       addEventListener() {},
       removeEventListener() {},
-      matchMedia: () => ({
-        matches: false,
+      matchMedia: (query: string) => ({
+        matches: query.includes('1200'),
         addEventListener() {},
         removeEventListener() {},
       }),
@@ -977,5 +1019,650 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     assert.equal(app.getActivePage(), 'timeline');
     assert.equal(root.querySelector('[data-action="add-job"]'), null);
     app.destroy();
+  });
+
+  it('书面 Offer 答复期限在近期安排、岗位月历与跨岗位时间线均使用琥珀色 deadline 语义与「答复截至」文案', () => {
+    installDomGlobals();
+    const offerJob: JobCardData = {
+      id: 'offer-job-1',
+      version: 1,
+      company: '拾光数据',
+      position: '数据工程师',
+      starred: false,
+      result: null,
+      steps: [
+        {
+          id: 'offer-step-1',
+          kind: 'written_offer',
+          deadline: { precision: 'datetime', date: '2026-12-07', time: '18:00' },
+        },
+      ],
+    };
+
+    const agenda = createAgendaSection({ jobs: [offerJob] });
+    const agendaEl = agenda.element as unknown as MockElement;
+    const agendaRow = agendaEl.querySelector('.zj-agenda-row')!;
+    assert.ok(agendaRow.classList.contains('is-deadline'));
+    assert.ok(agendaRow.textContent.includes('答复截至'));
+
+    const state = createScheduleViewState(new Date(2026, 11, 7));
+    const cal = createCalendarView([offerJob], state, () => {}) as unknown as MockElement;
+    const calChip = cal.querySelector('.zj-cal-chip')!;
+    assert.ok(calChip.classList.contains('is-deadline'));
+    assert.equal(calChip.classList.contains('is-offer'), false);
+    const calDot = cal.querySelector('.zj-cal-dot')!;
+    assert.ok(calDot.classList.contains('is-deadline'));
+    const calEventBtn = cal.querySelector('.zj-schedule-event-btn')!;
+    assert.ok(calEventBtn.classList.contains('is-deadline'));
+    assert.equal(calEventBtn.classList.contains('is-offer'), false);
+    assert.ok(calEventBtn.textContent.includes('书面 Offer · 答复截至'));
+
+    const timeline = createScheduleTimelineView([offerJob], state, () => {}) as unknown as MockElement;
+    const timelineNode = timeline.querySelector('.zj-st-node')!;
+    assert.ok(timelineNode.classList.contains('is-deadline'));
+    assert.equal(timelineNode.classList.contains('is-offer'), false);
+  });
+
+  it('仅链接岗位附带地点/薪资/JD时保留元数据行与查看JD入口，无效URL不生成空行且主链接统一为arrow-up-right', () => {
+    installDomGlobals();
+    const linkWithMeta: JobCardData = {
+      id: 'link-meta',
+      version: 1,
+      company: '',
+      position: '',
+      url: 'https://jobs.example.com/p/99',
+      location: '上海',
+      salary: '30k-45k',
+      jd: '负责前端架构建设',
+      starred: false,
+      result: null,
+      steps: [],
+    };
+    const badUrlNoMeta: JobCardData = {
+      id: 'bad-url',
+      version: 1,
+      company: '极光云',
+      position: '前端工程师',
+      url: 'javascript:alert(1)',
+      starred: false,
+      result: null,
+      steps: [],
+    };
+
+    const desktop = createDesktopJobBoard({
+      jobs: [linkWithMeta, badUrlNoMeta],
+      callbacks: {
+        onRequestEditDetails() {},
+        onInspectDetails() {},
+      },
+    });
+    const dEl = desktop.element as unknown as MockElement;
+    const dLinkCard = dEl.querySelector('[data-job-id="link-meta"]')!;
+    const dMeta = dLinkCard.querySelector('.zj-meta-line');
+    assert.ok(dMeta, '仅链接且含元数据/JD时桌面卡应展示 .zj-meta-line');
+    assert.ok(dMeta!.textContent.includes('上海 · 30k-45k'));
+    assert.ok(dMeta!.querySelector('[data-action="inspect-details"]'));
+    assert.equal(dMeta!.querySelector('.zj-inline-link'), null, '仅链接卡不在元数据行重复主链接');
+    assert.ok(dLinkCard.querySelector('[data-action="edit-details"].is-supplement-highlight'));
+
+    const dBadCard = dEl.querySelector('[data-job-id="bad-url"]')!;
+    assert.equal(dBadCard.querySelector('.zj-meta-line'), null, '无效 URL 且无其他元数据时不生成空 .zj-meta-line');
+
+    const mobile = createMobileJobBoard({
+      mode: 'timeline',
+      menuContainer: 'sheet',
+      jobs: [linkWithMeta, badUrlNoMeta],
+      callbacks: {
+        onRequestEditDetails() {},
+        onInspectDetails() {},
+      },
+    });
+    const mEl = mobile.element as unknown as MockElement;
+    const mLinkCard = mEl.querySelector('[data-job-id="link-meta"]')!;
+    const mMeta = mLinkCard.querySelector('.zj-meta-line');
+    assert.ok(mMeta, '仅链接且含元数据/JD时手机卡应展示 .zj-meta-line');
+    assert.ok(mMeta!.textContent.includes('上海 · 30k-45k'));
+    assert.ok(mMeta!.querySelector('[data-action="inspect-details"]'));
+    assert.equal(mMeta!.querySelector('.zj-inline-link'), null);
+    const primaryLink = mLinkCard.querySelector('.zj-link-primary')!;
+    const primaryPaths = primaryLink.querySelectorAll('path').map((p) => p.attrs.get('d'));
+    assert.ok(primaryPaths.includes('M7 7h10v10'), '手机仅链接主链接尾部图标应统一为 arrow-up-right');
+
+    const mBadCard = mEl.querySelector('[data-job-id="bad-url"]')!;
+    assert.equal(mBadCard.querySelector('.zj-meta-line'), null);
+  });
+
+  it('已结束岗位区分「更正结果」与「更多」触发器，菜单头部包裹防溢出', () => {
+    installDomGlobals();
+    const endedJob: JobCardData = {
+      id: 'ended-1',
+      version: 2,
+      company: 'SuperLongCompanyNameWithoutSpacesForOverflowTestingPurposes',
+      position: '工程师',
+      starred: false,
+      result: 'rejected',
+      steps: [{ id: 's1', kind: 'applied' }],
+    };
+
+    const desktop = createDesktopJobBoard({
+      jobs: [endedJob],
+      callbacks: {
+        onSetResult() {},
+        onRequestEditDetails() {},
+      },
+    });
+    const dEl = desktop.element as unknown as MockElement;
+    const outcomeBtn = dEl.querySelector('[data-action="open-outcome-menu"]')!;
+    const moreBtn = dEl.querySelector('[data-action="open-more-menu"]')!;
+    assert.ok(outcomeBtn);
+    assert.ok(moreBtn);
+    assert.equal(outcomeBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(moreBtn.getAttribute('aria-expanded'), 'false');
+
+    outcomeBtn.click();
+    assert.equal(outcomeBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(moreBtn.getAttribute('aria-expanded'), 'false');
+    let menu = dEl.querySelector('.zj-menu')!;
+    assert.ok(menu.querySelector('.zj-menu-head-text'));
+    assert.ok(menu.textContent.includes('更正'));
+
+    moreBtn.click();
+    assert.equal(outcomeBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(moreBtn.getAttribute('aria-expanded'), 'true');
+    menu = dEl.querySelector('.zj-menu')!;
+    assert.ok(menu.querySelector('[data-action="menu-edit-details"]'));
+
+    moreBtn.click();
+    assert.equal(moreBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(dEl.querySelector('.zj-menu'), null);
+  });
+
+  it('时间线定位早期节点后保持目标偏移不被初始化重置，跨岗位时间线窗口外行提供跳转提示', async () => {
+    installDomGlobals();
+    const multiStepJob: JobCardData = {
+      id: 'multi-1',
+      version: 1,
+      company: '青禾科技',
+      position: '后端工程师',
+      starred: false,
+      result: null,
+      steps: [
+        { id: 'st-1', kind: 'applied' },
+        {
+          id: 'st-2',
+          kind: 'interview',
+          roundLabel: '一面',
+          status: 'completed',
+          scheduledAt: { precision: 'date', date: '2026-10-01' },
+        },
+        {
+          id: 'st-3',
+          kind: 'interview',
+          roundLabel: '二面',
+          status: 'completed',
+          scheduledAt: { precision: 'date', date: '2026-12-01' },
+        },
+        {
+          id: 'st-4',
+          kind: 'interview',
+          roundLabel: '三面',
+          status: 'pending',
+          scheduledAt: { precision: 'date', date: '2026-12-10' },
+        },
+      ],
+    };
+
+    const scrollStates = new Map<string, TimelineScrollState>();
+    let rafCallback: (() => void) | null = null;
+    (globalThis as Record<string, unknown>).requestAnimationFrame = (cb: () => void) => {
+      rafCallback = cb;
+      return 1;
+    };
+    try {
+      const shell = createJobTimeline(multiStepJob, undefined, {
+        scrollStates,
+        initialLocateStepId: 'st-1',
+      }) as unknown as MockElement;
+      const wrap = shell.querySelector('.zj-timeline-wrap')!;
+      wrap.clientWidth = 260;
+      wrap.scrollWidth = 600;
+      assert.ok(rafCallback, '应注册首次布局同步帧');
+      (rafCallback as () => void)();
+
+      assert.equal(scrollStates.get('multi-1')?.offsetFromEndPx, 340, '早期首节点应保持在最左侧偏移而非重置为 0');
+      assert.equal(wrap.scrollLeft, 0);
+      assert.equal(shell.querySelector('[data-action="timeline-earlier"]')?.hidden, true);
+      assert.equal(shell.querySelector('[data-action="timeline-latest"]')?.hidden, false);
+    } finally {
+      delete (globalThis as Record<string, unknown>).requestAnimationFrame;
+    }
+
+    // 跨岗位时间线窗口外行引导
+    const state = createScheduleViewState(new Date(2026, 11, 7));
+    const outOfWindowJob: JobCardData = {
+      ...multiStepJob,
+      steps: [
+        {
+          id: 'st-early',
+          kind: 'interview',
+          roundLabel: '一面',
+          status: 'pending',
+          scheduledAt: { precision: 'date', date: '2026-10-15' },
+        },
+      ],
+    };
+    const stView = createScheduleTimelineView([outOfWindowJob], state, () => {}) as unknown as MockElement;
+    const outRow = stView.querySelector('.zj-st-row.is-out-of-window');
+    assert.ok(outRow, '窗口外有日程的行应标出 is-out-of-window');
+    const jumpBtn = outRow!.querySelector('[data-action="jump-to-offwindow-date"]')!;
+    assert.ok(jumpBtn.textContent.includes('10/15 有日程'));
+    jumpBtn.click();
+    assert.equal(stView.querySelector('.zj-st-row.is-out-of-window'), null, '点击跳转后该日程进入当前窗口');
+    assert.ok(stView.querySelector('.zj-st-node[data-step-id="st-early"]'));
+  });
+
+  it('手机底部面板支持 aria-modal/inert/聚焦与 update 清理，日历 ARIA 与局部重绘保持焦点，校验失败聚焦输入项', () => {
+    installDomGlobals();
+    const baseline = createDesignBaselineJobs();
+    const mobile = createMobileJobBoard({
+      mode: 'timeline',
+      menuContainer: 'sheet',
+      jobs: baseline,
+      callbacks: {
+        onRequestAddStep() {},
+        onRequestEditDetails() {},
+        onSetResult() {},
+      },
+    });
+    const mEl = mobile.element as unknown as MockElement;
+    const moreBtn = mEl.querySelector('[data-job-id="qinghe"] [data-action="open-more-menu"]')!;
+    moreBtn.focus();
+    moreBtn.click();
+
+    const list = mEl.querySelector('.zj-mobile-list')!;
+    const sheet = mEl.querySelector('.zj-menu-sheet')!;
+    assert.equal(sheet.getAttribute('aria-modal'), 'true');
+    assert.equal(list.inert, true);
+    assert.equal(list.getAttribute('aria-hidden'), 'true');
+    const activeAfterOpen = (document as unknown as { activeElement: MockElement }).activeElement;
+    assert.ok(sheet.contains(activeAfterOpen), '打开底部面板后焦点应进入面板内部');
+
+    mEl.dispatch('keydown', { key: 'Escape' });
+    assert.equal(mEl.querySelector('.zj-menu-sheet'), null);
+    assert.equal(
+      (document as unknown as { activeElement: MockElement }).activeElement.dataset.action,
+      'open-more-menu',
+      '关闭底部面板后焦点应回到原触发按钮',
+    );
+
+    // 打开面板时若目标岗位被移除，update() 应同步清理失效菜单状态
+    mEl.querySelector('[data-job-id="qinghe"] [data-action="open-more-menu"]')!.click();
+    assert.ok(mEl.querySelector('.zj-menu-sheet'));
+    mobile.update({
+      mode: 'timeline',
+      menuContainer: 'sheet',
+      jobs: baseline.filter((j) => j.id !== 'qinghe'),
+    });
+    assert.equal(mEl.querySelector('.zj-menu-sheet'), null);
+
+    // 日历 ARIA grid/row/columnheader/gridcell 语义与切月/选日焦点保持
+    const calState = createScheduleViewState(new Date(2026, 10, 27));
+    const cal = createCalendarView(baseline, calState, () => {}) as unknown as MockElement;
+    const grid = cal.querySelector('[role="grid"]')!;
+    const rows = grid.querySelectorAll('[role="row"]');
+    assert.ok(rows.length >= 5);
+    assert.equal(rows[0]!.querySelectorAll('[role="columnheader"]').length, 7);
+    assert.equal(rows[1]!.querySelectorAll('[role="gridcell"]').length, 7);
+
+    const nextMonthBtn = cal.querySelector('[data-action="calendar-next-month"]')!;
+    nextMonthBtn.focus();
+    nextMonthBtn.click();
+    assert.equal(
+      (document as unknown as { activeElement: MockElement }).activeElement.dataset.action,
+      'calendar-next-month',
+      '日历切月重绘后应保持焦点在按钮上',
+    );
+
+    // 视图导航与设置面板局部重绘保持焦点，隐藏文件输入 tabIndex = -1
+    const nav = createScheduleNavBar({
+      device: 'mobile',
+      activePage: 'board',
+      onSelectPage() {},
+    });
+    const navEl = nav.element as unknown as MockElement;
+    const calTab = navEl.querySelector('[data-page="calendar"]')!;
+    calTab.focus();
+    nav.update({ device: 'mobile', activePage: 'calendar', onSelectPage() {} });
+    assert.equal(
+      (document as unknown as { activeElement: MockElement }).activeElement.dataset.page,
+      'calendar',
+    );
+
+    const backup = createBackupPanel({
+      jobCount: 1,
+      onExport: async () => ({ ok: true, message: 'ok' }),
+      onImport: async () => ({ ok: true, message: 'ok' }),
+    });
+    const backupEl = backup.element as unknown as MockElement;
+    const fileInput = backupEl.querySelector('input[type="file"]')!;
+    assert.equal(fileInput.tabIndex, -1);
+
+    const layoutPanel = createLayoutPreferencesPanel({
+      preferences: defaultBoardPreferences(),
+      activeDevice: 'desktop',
+      onSavePreferencesPatch() {},
+    });
+    const layoutEl = layoutPanel.element as unknown as MockElement;
+    const mobileScopeBtn = layoutEl.querySelector('[data-scope="mobile"]')!;
+    mobileScopeBtn.focus();
+    mobileScopeBtn.click();
+    assert.equal(
+      (document as unknown as { activeElement: MockElement }).activeElement.dataset.scope,
+      'mobile',
+    );
+
+    // 桌面卡命令更新后按钮变化时平稳降级焦点至新主按钮
+    const desktop = createDesktopJobBoard({ jobs: [baseline[0]!] });
+    const dEl = desktop.element as unknown as MockElement;
+    const completeBtn = dEl.querySelector('[data-action="complete-interview"]')!;
+    completeBtn.focus();
+    const updatedQinghe: JobCardData = {
+      ...baseline[0]!,
+      steps: [
+        ...baseline[0]!.steps.slice(0, 2),
+        { ...baseline[0]!.steps[2]!, kind: 'interview', roundLabel: '二面', status: 'completed' },
+      ],
+    };
+    desktop.update({ jobs: [updatedQinghe] });
+    const focusedAfterCmd = (document as unknown as { activeElement: MockElement }).activeElement;
+    assert.equal(focusedAfterCmd.dataset.action, 'log-interview');
+
+    // 表单校验失败聚焦对应输入项，关闭返回触发按钮
+    const triggerBtn = new MockElement('button') as unknown as HTMLElement;
+    const jobDialog = createJobFormDialog(() => true);
+    jobDialog.openCreate(triggerBtn);
+    const form = (jobDialog.dialog as unknown as MockElement).querySelector('form')!;
+    form.dispatch('submit');
+    assert.equal(
+      (document as unknown as { activeElement: MockElement }).activeElement.name,
+      'company',
+      '缺少公司与链接时应聚焦公司输入框',
+    );
+    jobDialog.close();
+    assert.equal(
+      (document as unknown as { activeElement: unknown }).activeElement,
+      triggerBtn,
+    );
+
+    const stepDialog = createStepFormDialog(() => true);
+    stepDialog.openCreate(baseline[0]!, triggerBtn);
+    const sDialogEl = stepDialog.dialog as unknown as MockElement;
+    const clockInput = sDialogEl.querySelector('input[name="clock"]')!;
+    clockInput.value = '14:00';
+    sDialogEl.querySelector('form')!.dispatch('submit');
+    assert.equal(
+      (document as unknown as { activeElement: MockElement }).activeElement.name,
+      'date',
+      '只填时刻未填日期校验失败时应聚焦日期输入框',
+    );
+  });
+
+  it('快捷动作防连点与横幅刷新防重：慢请求期间重复点击不发送并发重复命令', async () => {
+    installDomGlobals();
+    const mem = createMemoryDomainStore();
+    await mem.store.submitJobCommand({
+      kind: 'create-job',
+      jobId: 'lock-job-1',
+      input: { company: '青禾科技', position: '后端工程师' },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'log-step',
+      jobId: 'lock-job-1',
+      expectedVersion: 1,
+      nodeId: 'lock-step-1',
+      step: { kind: 'interview', round: '一面' },
+    });
+
+    let releaseCommand: (() => void) | null = null;
+    let releaseListJobs: (() => void) | null = null;
+    let listJobsCalls = 0;
+    const baseStore = mem.store;
+    const slowStore: JobBoardStore = {
+      ...baseStore,
+      async listJobs() {
+        listJobsCalls += 1;
+        if (releaseListJobs) {
+          await new Promise<void>((resolve) => {
+            const prev = releaseListJobs;
+            releaseListJobs = () => {
+              prev?.();
+              resolve();
+            };
+          });
+        }
+        return baseStore.listJobs();
+      },
+      async submitJobCommand(cmd) {
+        if (cmd.kind === 'update-step') {
+          await new Promise<void>((resolve) => {
+            releaseCommand = resolve;
+          });
+        }
+        return baseStore.submitJobCommand(cmd);
+      },
+    };
+
+    const container = new MockElement('div') as unknown as HTMLElement;
+    const app = createJobBoardApp({ container, store: slowStore, forceDevice: 'desktop' });
+    await new Promise((r) => setTimeout(r, 20));
+    const root = container as unknown as MockElement;
+    const prevCmdCount = mem.commands.length;
+
+    const completeBtn = root.querySelector('[data-job-id="lock-job-1"] [data-action="complete-interview"]')!;
+    completeBtn.click();
+    completeBtn.click();
+    root.querySelector('[data-job-id="lock-job-1"] [data-action="toggle-star"]')!.click();
+
+    assert.equal(mem.commands.length, prevCmdCount, '尚未释放前不应发出第二笔并发提交；首笔正等待锁');
+    assert.equal(completeBtn.getAttribute('aria-busy'), 'true');
+    releaseCommand!();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(mem.commands.length, prevCmdCount + 1, '首笔完成后总提交数应仅为 1');
+    assert.equal(root.querySelector('.zj-feedback-banner')!.dataset.tone, 'saved');
+
+    // 测试刷新防重：先触发一次未知回应显示刷新按钮，再在慢 listJobs 期间连点刷新
+    mem.setForceUnconfirmedOnce();
+    root.querySelector('[data-job-id="lock-job-1"] [data-action="toggle-star"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    const banner = root.querySelector('.zj-feedback-banner')!;
+    assert.equal(banner.dataset.tone, 'unknown');
+
+    const callsBeforeRefresh = listJobsCalls;
+    let resolveSlowRefresh!: () => void;
+    releaseListJobs = () => resolveSlowRefresh();
+    const slowRefreshPromise = new Promise<void>((r) => {
+      resolveSlowRefresh = r;
+    });
+    const origList = slowStore.listJobs;
+    slowStore.listJobs = async () => {
+      listJobsCalls += 1;
+      await slowRefreshPromise;
+      return baseStore.listJobs();
+    };
+
+    const bannerRefreshBtn = banner.querySelector('[data-action="refresh-from-banner"]')!;
+    bannerRefreshBtn.click();
+    assert.equal(bannerRefreshBtn.disabled, true);
+    bannerRefreshBtn.click();
+    root.querySelector('[data-action="refresh-board"]')!.click();
+    assert.equal(listJobsCalls, callsBeforeRefresh + 1, '刷新进行中再次点击不应重发 listJobs');
+
+    resolveSlowRefresh();
+    slowStore.listJobs = origList;
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(bannerRefreshBtn.disabled, false);
+    app.destroy();
+  });
+
+  it('导入确认时若旧刷新尚未结束，等旧快照返回后重新读取导入的岗位和布局', async () => {
+    installDomGlobals();
+    const { store } = createMemoryDomainStore();
+    let jobReads = 0;
+    let preferenceReads = 0;
+    let finishOldRead!: () => void;
+    const oldReadGate = new Promise<void>(resolve => { finishOldRead = resolve; });
+    const appStore: JobBoardStore = {
+      ...store,
+      async listJobs() {
+        jobReads++;
+        const snapshot = await store.listJobs();
+        if (jobReads === 2) await oldReadGate;
+        return snapshot;
+      },
+      getPreferences() {
+        preferenceReads++;
+        return store.getPreferences();
+      },
+      async importBackup() {
+        await store.submitJobCommand({
+          kind: 'create-job', jobId: 'restored-job', input: { company: '恢复岗位', position: '开发' },
+        });
+        return { status: 'confirmed' };
+      },
+    };
+    const root = new MockElement('div');
+    const app = createJobBoardApp({ container: root as unknown as HTMLElement, store: appStore, forceDevice: 'desktop' });
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const oldRefresh = app.refresh();
+      const input = root.querySelector('input[type="file"]')!;
+      Object.assign(input, { files: [{ text: async () => '{}' }] });
+      input.dispatch('change');
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const imported = await store.getJob('restored-job');
+      assert.ok(imported.ok && imported.value?.id === 'restored-job');
+      assert.equal(jobReads, 2);
+      finishOldRead();
+      await oldRefresh;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.deepEqual(app.getJobs().map(job => job.id), ['restored-job']);
+      assert.equal(jobReads, 3);
+      assert.equal(preferenceReads, 3);
+      assert.equal(root.querySelector('.zj-feedback-banner')!.dataset.tone, 'saved');
+    } finally {
+      finishOldRead();
+      app.destroy();
+    }
+  });
+
+  it('宽桌面隐藏全部模块保留右栏月历，恢复共用布局非乐观提示，非空导入前置提示与部分读取/导入后刷新失败反馈正确', async () => {
+    installDomGlobals();
+    const mem = createMemoryDomainStore();
+    const prefsHideAll: BoardPreferences = {
+      ...defaultBoardPreferences(),
+      shared: {
+        modules: [
+          { id: 'jobs', visible: false },
+          { id: 'schedule', visible: false },
+        ],
+      },
+    };
+    await mem.store.savePreferences({ shared: prefsHideAll.shared });
+
+    const container = new MockElement('div') as unknown as HTMLElement;
+    const app = createJobBoardApp({ container, store: mem.store, forceDevice: 'desktop' });
+    await new Promise((r) => setTimeout(r, 20));
+    const root = container as unknown as MockElement;
+    assert.ok(root.textContent.includes('开始页模块当前已全部隐藏'), '左侧应显示隐藏模块提示');
+    assert.ok(root.querySelector('.zj-workspace-calendar .zj-calendar-view'), '宽桌面全隐藏模块时右侧仍应保留月历');
+    app.destroy();
+
+    // 恢复共用布局：失败时不乐观提示「已恢复沿用共用布局」
+    const overriddenPrefs: BoardPreferences = {
+      ...defaultBoardPreferences(),
+      mobile: {
+        overridden: true,
+        layout: {
+          modules: [
+            { id: 'schedule', visible: true },
+            { id: 'jobs', visible: true },
+          ],
+        },
+      },
+    };
+    const layoutPanelFail = createLayoutPreferencesPanel({
+      preferences: overriddenPrefs,
+      activeDevice: 'mobile',
+      onSavePreferencesPatch: async () => false,
+    });
+    const lpEl = layoutPanelFail.element as unknown as MockElement;
+    lpEl.querySelector('[data-scope="mobile"]')!.click();
+    lpEl.querySelector('[data-action="reset-device-layout"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(lpEl.textContent.includes('已恢复沿用共用布局'), false);
+    assert.ok(lpEl.textContent.includes('未确认'));
+
+    // 非空看板导入前置提示
+    const nonEmptyBackup = createBackupPanel({
+      jobCount: 3,
+      onExport: async () => ({ ok: true, message: 'ok' }),
+      onImport: async () => ({ ok: true, message: 'ok' }),
+    });
+    const nbEl = nonEmptyBackup.element as unknown as MockElement;
+    assert.ok(nbEl.querySelector('.zj-backup-limit-hint')?.textContent.includes('已有 3 份岗位'));
+
+    // 部分读取失败：listJobs 成功但 getPreferences 失败时，不拼接 onRefreshAcknowledge 尾注
+    const partialFailStore: JobBoardStore = {
+      ...mem.store,
+      async getPreferences() {
+        return {
+          ok: false,
+          failure: { reason: 'unknown', message: '偏好存储暂不可用' },
+        };
+      },
+    };
+    const container2 = new MockElement('div') as unknown as HTMLElement;
+    const app2 = createJobBoardApp({ container: container2, store: partialFailStore, forceDevice: 'desktop' });
+    await new Promise((r) => setTimeout(r, 20));
+    const root2 = container2 as unknown as MockElement;
+    const banner2 = root2.querySelector('.zj-feedback-banner')!;
+    assert.equal(banner2.dataset.tone, 'failed');
+    assert.ok(banner2.textContent.includes('偏好存储暂不可用'));
+    assert.equal(banner2.textContent.includes('已重读最新记录'), false);
+    app2.destroy();
+
+    // 备份导入成功但紧随 refresh() 失败时，不覆盖失败横幅
+    let failNextList = false;
+    const importRefreshFailStore: JobBoardStore = {
+      ...mem.store,
+      async listJobs() {
+        if (failNextList) {
+          return {
+            ok: false,
+            failure: { reason: 'unknown', message: '导入后重读失败' },
+          };
+        }
+        return mem.store.listJobs();
+      },
+      async importBackup() {
+        failNextList = true;
+        return { status: 'confirmed', importedCount: 1 };
+      },
+    };
+    const container3 = new MockElement('div') as unknown as HTMLElement;
+    const app3 = createJobBoardApp({ container: container3, store: importRefreshFailStore, forceDevice: 'desktop' });
+    await new Promise((r) => setTimeout(r, 20));
+    const root3 = container3 as unknown as MockElement;
+    const fileInput3 = root3.querySelector('input[type="file"]')! as unknown as {
+      files: Array<{ text: () => Promise<string> }>;
+      dispatch: (type: string) => void;
+    };
+    fileInput3.files = [{ text: async () => '{}' }];
+    fileInput3.dispatch('change');
+    await new Promise((r) => setTimeout(r, 20));
+    const banner3 = root3.querySelector('.zj-feedback-banner')!;
+    assert.equal(banner3.dataset.tone, 'failed');
+    assert.ok(banner3.textContent.includes('导入后重读失败'));
+    app3.destroy();
   });
 });

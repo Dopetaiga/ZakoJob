@@ -1,5 +1,4 @@
 import { deriveUpcomingAgenda } from '../format';
-import { createIcon } from '../icons';
 import type { AgendaItem, BoardHandle, JobCardData } from '../types';
 
 export interface AgendaSectionOptions {
@@ -27,10 +26,6 @@ export function createAgendaSection(
     row.dataset.jobId = item.jobId;
     row.dataset.stepId = item.stepId;
 
-    const badgeIcon = createIcon(
-      item.kind === 'interview' ? 'file-text' : 'external-link',
-      'zj-icon zj-agenda-icon',
-    );
     // Use crisp clock/hourglass indicator style dot + semantic color
     const dot = document.createElement('span');
     dot.className = 'zj-agenda-dot';
@@ -63,7 +58,6 @@ export function createAgendaSection(
     timeEl.className = 'zj-agenda-time';
     timeEl.textContent = item.timeText;
 
-    void badgeIcon;
     row.append(dot, info, timeEl);
     return row;
   };

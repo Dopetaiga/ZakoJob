@@ -3,6 +3,10 @@ import {
   type TimelineScrollState,
 } from './job-timeline.ts';
 import {
+  captureCardFocus,
+  restoreCardFocus,
+} from '../focus.ts';
+import {
   formatUrlDisplay,
   getJobDisplayName,
   getResultLabel,
@@ -14,15 +18,22 @@ import {
 import { createIcon } from '../icons';
 import type { BoardHandle, JobBoardCallbacks, JobCardData } from '../types';
 import { createEmptyBoardState } from './empty-state';
-import { createCardActionsGroup, createMoreMenu } from './progress-menu';
+import {
+  createCardActionsGroup,
+  createMoreMenu,
+  createOutcomeMenu,
+} from './progress-menu';
 
 export interface DesktopJobCardOptions {
   job: JobCardData;
   callbacks?: JobBoardCallbacks;
   activeMenuJobId?: string | null;
+  activeMenuKind?: 'more' | 'outcome' | null;
   onOpenMenu?: (job: JobCardData, trigger: HTMLButtonElement) => void;
+  onOpenOutcomeMenu?: (job: JobCardData, trigger: HTMLButtonElement) => void;
   timelineScrollStates?: Map<string, TimelineScrollState>;
   registerTimelineCleanup?: (cleanup: () => void) => void;
+  initialLocateStepId?: string | null;
 }
 
 export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElement {
@@ -30,9 +41,12 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
     job,
     callbacks,
     activeMenuJobId = null,
+    activeMenuKind = null,
     onOpenMenu,
+    onOpenOutcomeMenu,
     timelineScrollStates,
     registerTimelineCleanup,
+    initialLocateStepId = null,
   } = options;
 
   const displayName = getJobDisplayName(job);
@@ -131,7 +145,7 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
     identity.append(role);
   }
 
-  if (!linkOnly && (job.url?.trim() || hasMetadata(job))) {
+  if (hasMetadata(job) || (!linkOnly && Boolean(safeUrl))) {
     const metaLine = document.createElement('div');
     metaLine.className = 'zj-meta-line';
     const metaTextParts: string[] = [];
@@ -142,7 +156,7 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
       span.textContent = metaTextParts.join(' · ');
       metaLine.append(span);
     }
-    if (safeUrl) {
+    if (!linkOnly && safeUrl) {
       const originLink = document.createElement('a');
       originLink.className = 'zj-inline-link';
       originLink.href = safeUrl;
@@ -163,7 +177,9 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
       detailBtn.addEventListener('click', () => callbacks.onInspectDetails?.(job));
       metaLine.append(detailBtn);
     }
-    identity.append(metaLine);
+    if (metaLine.childNodes.length > 0) {
+      identity.append(metaLine);
+    }
   }
 
   // 2. 横向进展列
@@ -177,6 +193,7 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
     middleEl = createJobTimeline(job, callbacks, {
       scrollStates: timelineScrollStates,
       registerCleanup: registerTimelineCleanup,
+      initialLocateStepId,
     });
   }
 
@@ -184,8 +201,10 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
   const actions = createCardActionsGroup({
     job,
     callbacks,
-    isMoreMenuOpen: activeMenuJobId === job.id,
+    isMoreMenuOpen: activeMenuJobId === job.id && activeMenuKind === 'more',
+    isOutcomeMenuOpen: activeMenuJobId === job.id && activeMenuKind === 'outcome',
     onOpenMoreMenu: onOpenMenu,
+    onOpenOutcomeMenu: onOpenOutcomeMenu ?? onOpenMenu,
     className: 'zj-desktop-actions',
   });
 
@@ -196,6 +215,7 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
 export interface DesktopJobBoardOptions {
   jobs?: readonly JobCardData[];
   callbacks?: JobBoardCallbacks;
+  locateTarget?: { jobId: string; stepId: string } | null;
   emptyTitle?: string;
   emptyDescription?: string;
 }
@@ -213,6 +233,7 @@ export function createDesktopJobBoard(
 
   let currentOptions: DesktopJobBoardOptions = { ...initialOptions };
   let openMenuJobId: string | null = null;
+  let openMenuKind: 'more' | 'outcome' | null = null;
   let activeMenuEl: HTMLElement | null = null;
   let activeTriggerEl: HTMLButtonElement | null = null;
   const timelineScrollStates = new Map<string, TimelineScrollState>();
@@ -231,12 +252,17 @@ export function createDesktopJobBoard(
     }
     const prevTrigger = activeTriggerEl;
     activeTriggerEl = null;
+    if (prevTrigger) {
+      prevTrigger.setAttribute('aria-expanded', 'false');
+    }
     if (openMenuJobId !== null) {
       openMenuJobId = null;
-      const btn = root.querySelector<HTMLButtonElement>(
-        '[data-action="open-more-menu"][aria-expanded="true"]',
-      );
-      if (btn) btn.setAttribute('aria-expanded', 'false');
+      openMenuKind = null;
+      root
+        .querySelectorAll<HTMLButtonElement>(
+          '[data-action="open-more-menu"][aria-expanded="true"], [data-action="open-outcome-menu"][aria-expanded="true"]',
+        )
+        .forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
     }
     if (restoreFocus && prevTrigger && prevTrigger.isConnected) {
       prevTrigger.focus({ preventScroll: true });
@@ -268,22 +294,35 @@ export function createDesktopJobBoard(
     menu.style.top = `${Math.round(top)}px`;
   };
 
-  const openMenuForJob = (job: JobCardData, trigger: HTMLButtonElement): void => {
-    if (openMenuJobId === job.id) {
+  const openMenuForJob = (
+    job: JobCardData,
+    trigger: HTMLButtonElement,
+    kind: 'more' | 'outcome' = 'more',
+  ): void => {
+    if (openMenuJobId === job.id && openMenuKind === kind) {
       closeMenu(true);
       return;
     }
     closeMenu(false);
     openMenuJobId = job.id;
+    openMenuKind = kind;
     activeTriggerEl = trigger;
     trigger.setAttribute('aria-expanded', 'true');
 
-    const menu = createMoreMenu({
-      job,
-      callbacks: currentOptions.callbacks,
-      variant: 'popover',
-      onClose: () => closeMenu(true),
-    });
+    const menu =
+      kind === 'outcome'
+        ? createOutcomeMenu({
+            job,
+            callbacks: currentOptions.callbacks,
+            variant: 'popover',
+            onClose: () => closeMenu(true),
+          })
+        : createMoreMenu({
+            job,
+            callbacks: currentOptions.callbacks,
+            variant: 'popover',
+            onClose: () => closeMenu(true),
+          });
     activeMenuEl = menu;
     root.append(menu);
     positionPopover(menu, trigger);
@@ -291,6 +330,7 @@ export function createDesktopJobBoard(
   };
 
   const render = (): void => {
+    const focusSnap = captureCardFocus(root);
     closeMenu(false);
     clearTimelineCleanups();
     root.innerHTML = '';
@@ -310,20 +350,26 @@ export function createDesktopJobBoard(
     const list = document.createElement('div');
     list.className = 'zj-desktop-list';
 
+    const locateTarget = currentOptions.locateTarget;
     const sorted = sortJobsByStar(jobs);
     for (const job of sorted) {
       const card = createDesktopJobCard({
         job,
         callbacks: currentOptions.callbacks,
         activeMenuJobId: openMenuJobId,
-        onOpenMenu: openMenuForJob,
+        activeMenuKind: openMenuKind,
+        onOpenMenu: (j, t) => openMenuForJob(j, t, 'more'),
+        onOpenOutcomeMenu: (j, t) => openMenuForJob(j, t, 'outcome'),
         timelineScrollStates,
         registerTimelineCleanup: (fn) => timelineCleanups.push(fn),
+        initialLocateStepId:
+          locateTarget && locateTarget.jobId === job.id ? locateTarget.stepId : null,
       });
       list.append(card);
     }
 
     root.append(list);
+    restoreCardFocus(root, focusSnap);
   };
 
   const onDocumentClick = (event: MouseEvent): void => {
