@@ -914,7 +914,9 @@ export function createJobBoardApp(
       const page = document.createElement('section');
       page.className = 'zj-schedule-page is-calendar';
       page.setAttribute('aria-label', '岗位月历');
-      page.append(createSchedulePageHeader(() => switchPage('board')));
+      if (activeDevice === 'mobile') {
+        page.append(createSchedulePageHeader(() => switchPage('board')));
+      }
       const body = document.createElement('div');
       body.className = 'zj-schedule-page-body';
       body.append(createCalendarView(jobs, scheduleState, handleScheduleSelect));

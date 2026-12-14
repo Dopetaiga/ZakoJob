@@ -370,7 +370,7 @@
 }
 
 .zj-schedule-event-btn:hover {
-  background: var(--zj-soft);
+  background: var(--zj-subtle);
 }
 
 .zj-ui-scope .zj-schedule-event-btn:focus-visible {

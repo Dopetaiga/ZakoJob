@@ -1665,4 +1665,49 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     assert.ok(banner3.textContent.includes('导入后重读失败'));
     app3.destroy();
   });
+
+  it('窄桌面日历页不重复渲染页内返回头栏，手机端日历页仍保留 .zj-schedule-page-head', async () => {
+    installDomGlobals();
+    const win = (globalThis as unknown as { window: Record<string, unknown> }).window;
+    win.matchMedia = () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    });
+
+    const mem = createMemoryDomainStore();
+    const desktopContainer = new MockElement('div') as unknown as HTMLElement;
+    const desktopApp = createJobBoardApp({
+      container: desktopContainer,
+      store: mem.store,
+      forceDevice: 'desktop',
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const desktopRoot = desktopContainer as unknown as MockElement;
+    desktopApp.setActivePage('calendar');
+    assert.equal(desktopApp.getActivePage(), 'calendar');
+    assert.ok(desktopRoot.querySelector('.zj-schedule-page.is-calendar'));
+    assert.equal(
+      desktopRoot.querySelector('.zj-schedule-page-head'),
+      null,
+      '窄桌面顶栏已包含视图切换导航，日历页不应重复渲染 .zj-schedule-page-head',
+    );
+    desktopApp.destroy();
+
+    const mobileContainer = new MockElement('div') as unknown as HTMLElement;
+    const mobileApp = createJobBoardApp({
+      container: mobileContainer,
+      store: mem.store,
+      forceDevice: 'mobile',
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const mobileRoot = mobileContainer as unknown as MockElement;
+    mobileApp.setActivePage('calendar');
+    assert.equal(mobileApp.getActivePage(), 'calendar');
+    assert.ok(
+      mobileRoot.querySelector('.zj-schedule-page-head'),
+      '手机端日历页仍应保留 .zj-schedule-page-head',
+    );
+    mobileApp.destroy();
+  });
 });

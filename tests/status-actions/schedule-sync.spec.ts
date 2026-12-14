@@ -478,15 +478,25 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
         { timeout: WAIT },
       );
       await page.locator('.zj-calendar-view').waitFor({ timeout: WAIT });
+      assert.equal(
+        await page.locator('[data-action="back-to-board"]').count(),
+        1,
+        `${label} 手机端日历页应保留返回岗位看板头栏`,
+      );
 
-      // 390px -> 升回 1024px：设备恢复 desktop，日历仍可访问且返回岗位仍为桌面卡
+      // 390px -> 升回 1024px：设备恢复 desktop，日历仍可访问且不渲染重复返回头栏，经顶栏导航返回岗位仍为桌面卡
       await page.setViewportSize({ width: 1024, height: 800 });
       await page.waitForFunction(
         () => document.querySelector('.zj-app-shell')?.getAttribute('data-device') === 'desktop',
         { timeout: WAIT },
       );
       await page.locator('.zj-calendar-view').waitFor({ timeout: WAIT });
-      await page.locator('[data-action="back-to-board"]').click();
+      assert.equal(
+        await page.locator('[data-action="back-to-board"]').count(),
+        0,
+        `${label} 1024px 窄桌面日历页不应渲染重复返回头栏`,
+      );
+      await page.locator('.zj-view-nav [data-page="board"]').click();
       await desktopCard(page, '中宽科技').waitFor({ timeout: WAIT });
 
       assert.equal(errors.length, 0);

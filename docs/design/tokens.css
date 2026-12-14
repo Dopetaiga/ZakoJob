@@ -33,7 +33,7 @@
   --zj-status-rejected: var(--zj-red-text);
   --zj-status-declined: var(--zj-muted);
   --zj-deadline: var(--zj-amber);
-  --zj-star: #D49A32;
+  --zj-star: #C0851B;
 
   --zj-font-family: "MiSans VF", "MiSans", "PingFang SC", "Microsoft YaHei",
     "Noto Sans CJK SC", system-ui, sans-serif;
@@ -100,11 +100,11 @@
   --zj-line: #3B3B3B;
   --zj-subtle: #333333;
   --zj-soft: #333333;
-  --zj-accent: #9AC0FF;
-  --zj-accent-mark: #639FFF;
-  --zj-accent-bg: #28374F;
-  --zj-primary-fill: #76A8FA;
-  --zj-primary-ink: #132238;
+  --zj-accent: #F0A37E;
+  --zj-accent-mark: #E88F67;
+  --zj-accent-bg: #422B22;
+  --zj-primary-fill: #E58C65;
+  --zj-primary-ink: #22140E;
   --zj-green: #87D7AE;
   --zj-amber: #F5CA7A;
   --zj-red: #EDABB2;

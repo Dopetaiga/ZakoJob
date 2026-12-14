@@ -261,3 +261,125 @@ test('一致性修正：手机共用时间线17px、底部面板贴底与44px触
     timelineShellBox!.x + timelineShellBox!.width - 1,
   );
 });
+
+test('窄桌面容器（<= 680px）折行后单节点与空态左对齐', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto(server.demoUrl);
+  await page.evaluate(async () => {
+    const desktopModule = '/src/ui/components/desktop-job-card.ts';
+    const { createDesktopJobBoard } = await import(desktopModule);
+    const wrap = document.createElement('div');
+    wrap.style.width = '640px';
+    wrap.append(
+      createDesktopJobBoard({
+        jobs: [
+          {
+            id: 'narrow-single',
+            version: 1,
+            company: '青禾科技',
+            position: '前端工程师',
+            starred: false,
+            result: null,
+            steps: [{ id: 's1', kind: 'applied' }],
+          },
+          {
+            id: 'narrow-empty',
+            version: 1,
+            company: '拾光数据',
+            position: '数据工程师',
+            starred: false,
+            result: null,
+            steps: [],
+          },
+        ],
+      }).element,
+    );
+    document.body.replaceChildren(wrap);
+  });
+
+  const singleCard = page.locator('[data-job-id="narrow-single"]');
+  const shellBox = await singleCard.locator('.zj-timeline-shell').boundingBox();
+  const singleStepBox = await singleCard.locator('.zj-step').first().boundingBox();
+  expect(shellBox && singleStepBox).toBeTruthy();
+  expect(Math.abs(singleStepBox!.x - (shellBox!.x + 6))).toBeLessThan(2);
+
+  const emptyCard = page.locator('[data-job-id="narrow-empty"]');
+  const identityBox = await emptyCard.locator('.zj-desktop-identity').boundingBox();
+  const emptyBox = await emptyCard.locator('.zj-collection-empty').boundingBox();
+  expect(identityBox && emptyBox).toBeTruthy();
+  expect(Math.abs(emptyBox!.x - identityBox!.x)).toBeLessThan(2);
+  expect(emptyBox!.x + emptyBox!.width).toBeLessThan(identityBox!.x + 200);
+});
+
+for (const width of [390, 320]) {
+  test(`手机短职位含「查看 JD」与原链接时垂直间距稳定且触控达标 @ ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(server.demoUrl);
+    await page.evaluate(async () => {
+      const mobileModule = '/src/ui/components/mobile-job-card.ts';
+      const { createMobileJobBoard } = await import(mobileModule);
+      document.body.replaceChildren(
+        createMobileJobBoard({
+          mode: 'timeline',
+          menuContainer: 'sheet',
+          jobs: [
+            {
+              id: 'mobile-plain',
+              version: 1,
+              company: '青禾科技',
+              position: '前端',
+              location: '北京',
+              starred: false,
+              result: null,
+              steps: [{ id: 's1', kind: 'applied' }],
+            },
+            {
+              id: 'mobile-jd-link',
+              version: 1,
+              company: '青禾科技',
+              position: '前端',
+              location: '北京',
+              url: 'https://jobs.example.com/positions/frontend-engineer',
+              jd: '负责前端架构与交互体验优化。',
+              starred: false,
+              result: null,
+              steps: [{ id: 's2', kind: 'applied' }],
+            },
+          ],
+          callbacks: {
+            onInspectDetails() {},
+          },
+        }).element,
+      );
+    });
+
+    const plainCard = page.locator('[data-job-id="mobile-plain"]');
+    const richCard = page.locator('[data-job-id="mobile-jd-link"]');
+
+    const plainCompany = await plainCard.locator('.zj-company-line').boundingBox();
+    const plainRole = await plainCard.locator('.zj-mobile-role').boundingBox();
+    const richCompany = await richCard.locator('.zj-company-line').boundingBox();
+    const richRole = await richCard.locator('.zj-mobile-role').boundingBox();
+    expect(plainCompany && plainRole && richCompany && richRole).toBeTruthy();
+
+    const plainGap = plainRole!.y - (plainCompany!.y + plainCompany!.height);
+    const richGap = richRole!.y - (richCompany!.y + richCompany!.height);
+    expect(Math.abs(richGap - plainGap)).toBeLessThanOrEqual(1);
+
+    const linkBox = await richCard.locator('.zj-inline-link').boundingBox();
+    const jdBox = await richCard.locator('[data-action="inspect-details"]').boundingBox();
+    expect(linkBox && jdBox).toBeTruthy();
+    expect(linkBox!.height).toBeGreaterThanOrEqual(44);
+    expect(jdBox!.height).toBeGreaterThanOrEqual(44);
+    expect(jdBox!.width).toBeGreaterThanOrEqual(44);
+
+    // 链接与「查看 JD」按钮触控区互不重叠
+    const horizontalOverlap =
+      linkBox!.x < jdBox!.x + jdBox!.width - 1 && jdBox!.x < linkBox!.x + linkBox!.width - 1;
+    const verticalOverlap =
+      linkBox!.y < jdBox!.y + jdBox!.height - 1 && jdBox!.y < linkBox!.y + linkBox!.height - 1;
+    expect(horizontalOverlap && verticalOverlap).toBe(false);
+
+    await expectNoHorizontalOverflow(page);
+  });
+}

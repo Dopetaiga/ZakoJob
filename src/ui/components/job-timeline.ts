@@ -69,13 +69,9 @@ export function createJobTimeline(
     const parts = formatStepTitle(step);
     const titleEl = document.createElement('span');
     titleEl.className = 'zj-step-title';
-    titleEl.textContent = parts.primary;
-    if (parts.substatus) {
-      const sub = document.createElement('span');
-      sub.className = 'zj-step-sub';
-      sub.textContent = ` · ${parts.substatus}`;
-      titleEl.append(sub);
-    }
+    titleEl.textContent = parts.substatus
+      ? `${parts.primary} · ${parts.substatus}`
+      : parts.primary;
 
     const timeDisplay = getStepTimeDisplay(step);
     let timeEl: HTMLElement | null = null;

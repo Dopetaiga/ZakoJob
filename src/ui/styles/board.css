@@ -800,6 +800,18 @@
     grid-row: 2;
     grid-column: 1 / -1;
   }
+  .zj-desktop-card .zj-timeline {
+    justify-content: flex-start;
+  }
+  .zj-desktop-card .zj-step:last-child {
+    width: max-content;
+    max-width: 194px;
+    padding-right: 0;
+  }
+  .zj-collection-empty {
+    justify-self: start;
+    width: auto;
+  }
   .zj-desktop-actions {
     grid-row: 1;
     grid-column: 2;
@@ -844,8 +856,14 @@
   min-height: 24px;
 }
 
-.zj-mobile-heading .zj-meta-line {
+.zj-mobile-heading .zj-meta-line:not(:has(a, button)) {
   display: contents;
+}
+
+.zj-mobile-heading .zj-meta-line:has(a, button) {
+  flex-basis: 100%;
+  margin-top: 2px;
+  gap: 0 10px;
 }
 
 .zj-mobile-heading .zj-meta-line > span {
@@ -1296,7 +1314,7 @@
   max-height: 82vh;
   max-height: 82dvh;
   overflow-y: auto;
-  /* 底部面板只圆顶部两角 20px，底边贴合视口并适配安全区。 */
+  /* 底部面板只圆顶部两角 14px，底边贴合视口并适配安全区。 */
   border-radius: var(--zj-radius-sheet-top) var(--zj-radius-sheet-top) 0 0;
   border-bottom: 0;
   padding: 20px 14px calc(14px + env(safe-area-inset-bottom, 0px));
@@ -1419,7 +1437,7 @@
   background: var(--zj-panel);
   color: var(--zj-text);
   border: 1px solid var(--zj-line);
-  /* 居中弹窗按尺寸选圆角：小弹窗 16、常规与表单/详情 20。 */
+  /* 居中弹窗按尺寸选圆角：小弹窗 10px、常规与表单/详情 12px。 */
   border-radius: var(--zj-radius-dialog-small);
   padding: 24px;
   width: min(400px, calc(100vw - 24px));
