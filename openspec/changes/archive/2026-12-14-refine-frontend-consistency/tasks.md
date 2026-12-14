@@ -15,7 +15,7 @@
 ## 3. 手机底部面板、44px 触控与焦点无障碍
 
 - [x] 3.1 修复 `src/ui/styles/board.css` 中 `.zj-menu-sheet-backdrop` 与 `.zj-menu-sheet` 的底边悬空与安全区适配，并在 `src/ui/components/mobile-job-card.ts` 为底部面板补齐 `aria-modal="true"`、开窗聚焦首项、背景 `inert`/焦点隔离与 `update()` 清理。
-- [x] 3.2 在 `src/ui/styles/board.css` 与 `src/ui/styles/schedule.css` 补齐手机端遗漏的 `44×44px` 触控目标（`.zj-view-tab`、`.zj-timeline-nav-btn`、`.zj-meta-line .zj-text-btn`、`.zj-st-job-btn`、`.zj-st-node`、`.zj-st-undated-chip`、`.zj-agenda-title-btn`、`.zj-dialog-heading .zj-icon-btn`、`.zj-feedback-dismiss`、`settings-about` 控件）与 16px/10px 手机圆角映射；补充浏览器或布局测试验证。
+- [x] 3.2 在 `src/ui/styles/board.css` 与 `src/ui/styles/schedule.css` 补齐手机端遗漏的 `44×44px` 触控目标（`.zj-view-tab`、`.zj-timeline-nav-btn`、`.zj-meta-line .zj-text-btn`、`.zj-st-job-btn`、`.zj-st-node`、`.zj-st-undated-chip`、`.zj-agenda-title-btn`、`.zj-dialog-heading .zj-icon-btn`、`.zj-feedback-dismiss`、`settings-about` 控件）与手机端设计变量圆角映射（`--zj-radius-card-mobile` / `--zj-radius-control-mobile`）；补充浏览器或布局测试验证。
 - [x] 3.3 补全 `src/ui/workspace/app.ts` 全部弹窗入口的 `trigger` 返回聚焦；为 `schedule-navigation.ts`、`schedule-views.ts`、`settings-about.ts`、`desktop-job-card.ts` 与 `mobile-job-card.ts` 的局部重绘补充焦点保持/恢复；补齐日历 `role="row"`/`role="gridcell"` 语义与隐藏文件输入 `tabIndex = -1`，并在表单校验失败时聚焦对应输入项。
 
 ## 4. 并发防重、空隐藏兜底与异步状态边界
@@ -29,4 +29,4 @@
 
 ## Workflow follow-up
 
-- 由主审会话完成最终验收审查并在确认无误后归档变更。
+- 已完成 `96f3945` 实现与 `f0e5fa8` 视觉刷新后的口径对齐、全量回归复核，同步 `workspace-ux-consistency` 主规范后归档。

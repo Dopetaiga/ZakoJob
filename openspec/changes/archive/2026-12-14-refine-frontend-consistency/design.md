@@ -26,9 +26,9 @@
   - 「补资料」触发条件统一为「缺公司或职位（`!company || !position`）」。
 
 ### 2. 卡片元数据与布局溢出修复
-- **仅链接岗位元数据可见**：`desktop-job-card.ts` 与 `mobile-job-card.ts` 改为在 `hasMetadata(job) || (!linkOnly && Boolean(safeUrl))` 时渲染 `.zj-meta-line`，确保仅贴链接但已填 `location`/`salary`/`jd` 的岗位能展示地点、薪资和「查看 JD」，同时避免无效 URL 产生空 `.zj-meta-line`；仅链接岗位的主链接尾部图标统一为 `arrow-up-right`。
-- **桌面操作区自适应列宽与按钮不覆盖**：`board.css` 中 `.zj-desktop-card` 第 3 列改为 `minmax(128px, max-content)`（`@container (max-width: 850px)` 为 `minmax(112px, max-content)`），为 `.zj-card-action-btn` 限制合理的 `max-width` 或允许极端自定义轮次名称安全折行，确保不向左压住 `.zj-timeline-shell`。
-- **时间线超长节点防重叠**：`.zj-step-time` 取消强制单行外溢（允许在 `max-width: 240px` 约束下 `white-space: normal; overflow-wrap: anywhere` 或对超长带时区字符串折行），保持时间主体 `font-variant-numeric: tabular-nums`。
+- **仅链接岗位元数据可见**：仅贴链接但已填 `location`/`salary`/`jd` 的岗位在 `meta.childNodes.length > 0` 时渲染 `.zj-meta-line`，确保正常展示地点、薪资和「查看 JD」，同时避免无效 URL 产生空 `.zj-meta-line`；仅链接岗位的主链接尾部图标统一为 `arrow-up-right`。（原在 `desktop-job-card.ts` 与 `mobile-job-card.ts` 实现，后续视觉刷新 `f0e5fa8` 将双端身份区统一抽离至 `src/ui/components/job-identity.ts` 并保持相同契约。）
+- **桌面操作区自适应列宽与按钮不覆盖**：`board.css` 初始实现将第 3 列改为 `minmax(128px, max-content)` / `<= 850px` 断点 `minmax(112px, max-content)` 并允许长文案折行；后续焦糖清单刷新 `f0e5fa8` 进一步演进为表头与卡片共享 `--identity-width` / `--latest-width` / `--actions-width` 并在 `<= 930px` / `<= 780px` 断点内垂直堆叠操作按钮，持续满足不向左压住 `.zj-timeline-shell`。
+- **时间线超长节点防重叠**：`.zj-step-time` 允许在节点最大宽度约束下安全折行（`overflow-wrap: anywhere`），保持时间主体 `font-variant-numeric: tabular-nums`。
 - **「回到最新」固定靠右与菜单长标题换行**：`.zj-timeline-nav-btn.is-latest` 添加 `margin-left: auto`；`createMoreMenu` 的 `headText` 添加 `min-width: 0`，`.zj-menu-title` 添加 `overflow-wrap: anywhere`。
 
 ### 3. 手机时间线字号、底部面板与日程跳转定位竞态
@@ -43,22 +43,23 @@
 ### 4. 无障碍、触控尺寸与焦点保持
 - **全量补齐 44×44px 触控区**：在 `@media (max-width: 767px)`（及 `.zj-mobile-board`）下，统一将 `.zj-view-tab`、`.zj-timeline-nav-btn`、`.zj-meta-line .zj-text-btn`、`.zj-meta-line .zj-inline-link`、`.zj-st-job-btn`、`.zj-st-node`、`.zj-st-undated-chip`、`.zj-agenda-title-btn`、`.zj-dialog-heading .zj-icon-btn`、`.zj-feedback-dismiss`（宽高均 44px）、`.zj-scope-tab`、`.zj-module-row .zj-text-btn` 及演示模式下的辅助按钮调整为 `min-height: var(--zj-touch-target)`（图标按钮宽高 `44px`）。
 - **局部重绘保留焦点 & 弹窗返回焦点**：
+  - 抽离共享焦点工具 `src/ui/focus.ts`（`getActiveFocusElement`、`captureCardFocus`、`restoreCardFocus`、`captureFocusKey`、`restoreFocusKey`、`handleFocusTrapTab`）。
   - `app.ts` 中 `onRequestEditDetails`、`onInspectDetails`、`onRequestAddStep`、`onRequestEditStep` 接受或解析当前 `document.activeElement` / 传入 `trigger` 并交给各 Dialog `open*`，确保关闭后返回焦点。
-  - `schedule-navigation.ts`（`navBar.update`）、`schedule-views.ts`（月历切月/选日/今日、时间线翻页）、`settings-about.ts`（范围切换/复选框/上下移动）在局部重绘后，通过 `data-focus-key` 或原地更新节点属性保持键盘焦点不落回 `<body>`；`desktop-job-card.ts` / `mobile-job-card.ts` 在普通命令更新后若焦点仍在某张卡的动作/星标按钮上，按 `[data-job-id][data-action]` 恢复焦点。
-  - 日历 `.zj-cal-grid` 补充 `role="row"` 包裹每 7 天及外层 `role="gridcell"` 语义（或改用语义清晰的 `table`/行分组），保证辅助技术可读。
+  - `schedule-navigation.ts`（`navBar.update`）、`schedule-views.ts`（月历切月/选日/今日、时间线翻页）、`settings-about.ts`（范围切换/复选框/上下移动）在局部重绘后，通过 `data-focus-key` 保持键盘焦点不落回 `<body>`；`desktop-job-card.ts` / `mobile-job-card.ts` 在普通命令更新后若焦点仍在某张卡的动作/星标按钮上，按 `[data-job-id][data-action]` 恢复焦点。
+  - 日历 `.zj-cal-grid` 补充 `role="row"` 包裹每 7 天及外层 `role="gridcell"` 语义，保证辅助技术可读。
   - `settings-about.ts` 隐藏的 `<input type="file" class="zj-sr-only">` 设置 `tabIndex = -1`。
 
 ### 5. 并发防重、菜单触发器去重与样式清理
 - **操作防连点与刷新防重**：
-  - `app.ts` 维护 `pendingJobIds: Set<string>`（或卡片按钮就地禁用态），对同一 `jobId` 的卡面快捷命令（星标、完成当前环节、直接推进、设置/清除结果）在上一笔未返回前拦截并发提交；
-  - `feedback-banner.ts` 暴露 `setRefreshing(boolean)` 或由 `app.ts` 在 `refresh()` 期间同步禁用 `[data-action="refresh-from-banner"]`。
+  - `app.ts` 维护 `pendingJobIds: Set<string>`，对同一 `jobId` 的卡面快捷命令（星标、完成当前环节、直接推进、设置/清除结果）在上一笔未返回前拦截并发提交并标记 `aria-busy="true"`；
+  - `app.ts` 通过 `activeRefresh` 合并进行中的刷新请求，导入确认时若存在旧刷新先等待旧刷新结束再触发新一轮 `refresh()`，并与 `feedback-banner.ts` 的 `setRefreshing(boolean)` 联动禁用刷新按钮。
 - **「更正结果」与「更多」去重**：
-  - `progress-menu.ts` 中，`correct-result` 按钮改用独立 `data-action="open-outcome-menu"`（打开精简 `createOutcomeMenu`）或使用独立触发器属性区分，`desktop-job-card.ts` 通过精确匹配当前触发元素管理 `aria-expanded` 与开关切换。
+  - `progress-menu.ts` 中，`correct-result` 按钮改用独立 `data-action="open-outcome-menu"`（打开精简 `createOutcomeMenu`），与 `data-action="open-more-menu"` 各自独立管理 `aria-expanded`、开关切换与返回聚焦。
 - **全隐藏模块时宽桌面日历兜底**：
-  - `app.ts` 中当 `activeDevice === 'desktop'` 且 `hasVisibleModules === false` 时，让 `hasInlineCalendar` 对导航栏与双栏逻辑保持一致：要么在空提示旁保留右栏月历，要么当 `hasVisibleModules === false` 时在 `navBar` 开放 `calendar` 页签（方案选择：宽桌面在 `hasVisibleModules === false` 时仍渲染双栏右栏月历或允许切换日历；优先保持与 `inlineCalendar` 逻辑简单一致——即使左侧显示「模块已隐藏」提示框，右侧仍可并排展示月历，或统一以 `hasVisibleModules` 决定 `inlineCalendar` 为 false 让导航栏出现「日历」Tab。前者能让用户直接在右侧看日历、左侧点「打开设置调整布局」，体验更连贯）。
+  - `app.ts` 中宽桌面（`inlineCalendar === true`）即使开始页模块全部隐藏，仍保留右侧「岗位月历」侧栏（左侧显示隐藏提示与设置入口），确保用户无需额外切换即可查看日历。
 - **异步反馈修正 & 死代码清理**：
-  - `settings-about.ts` 中「恢复沿用共用布局」等待 `await commitScopedLayout(null)` 成功后才展示成功提示；`jobCount > 0` 时「从文件导入」按钮展示明确限制状态（禁用或提示需空看板）并保持说明清晰；`app.ts` 中 `handleImportBackup` 仅在 `refresh()` 也未报错时展示成功横幅；`refresh()` 仅在 `jobsRes.ok && prefsRes.ok` 时按无新错误刷新 `onRefreshAcknowledge`。
-  - 清理 `board.css` 重复的 `.zj-title-edit-btn:hover`、硬编码 `#b3bac7`（改为 `var(--zj-muted)` 或在 `tokens.css` 补充中性节点变量）、硬编码圆角和未使用的样式类（确认未在 `demo-app.ts` 与测试中使用后移除，保留 `demo-app.ts` 所需的候选样式并尽量隔离）；补充 `.zj-menu-action.is-primary-action:hover` 背景对比度至 >= 4.5:1。
+  - `settings-about.ts` 中「恢复沿用共用布局」等待 `await commitScopedLayout(null)` 成功后才展示成功提示；`jobCount > 0` 时保留「从文件导入」按钮可点击（维持存储层非空导入拒绝校验路径）并在入口处通过 `.zj-backup-limit-hint` 提前明示限制；`app.ts` 中 `handleImportBackup` 仅在后续 `refresh()` 也成功时才展示 `'备份已恢复'` 横幅；`refresh()` 仅在 `jobsRes.ok && prefsRes.ok` 时触发 `onRefreshAcknowledge`。
+  - 清理 `board.css` 重复的 `.zj-title-edit-btn:hover`、硬编码 `#b3bac7`、零散硬编码圆角和未使用的样式类/死代码（`createProgressMenu`、`badgeIcon`）；补充 `.zj-menu-action.is-primary-action:hover` 背景对比度至 >= 4.5:1。
 
 ## Risks / Trade-offs
 
