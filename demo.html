@@ -3,12 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/job-32.png" />
     <title>扎口Job · 跨端岗位卡与双历史交互演示台</title>
     <style>
       body {
         margin: 0;
-        background: #ededed;
-        color: #242424;
+        background: var(--zj-soft);
+        color: var(--zj-text);
       }
 
       .zj-demo-shell {
@@ -23,7 +24,7 @@
       .zj-demo-toolbar {
         background: var(--zj-panel);
         border: 1px solid var(--zj-line);
-        border-radius: 20px;
+        border-radius: var(--zj-radius-card);
         padding: 14px 16px;
         display: flex;
         flex-wrap: wrap;
@@ -65,7 +66,7 @@
       .zj-demo-chip {
         min-height: 34px;
         padding: 6px 11px;
-        border-radius: 12px;
+        border-radius: var(--zj-radius-control);
         background: var(--zj-subtle);
         color: var(--zj-text);
         font-size: 12px;
@@ -73,8 +74,8 @@
       }
 
       .zj-demo-chip.is-active {
-        background: var(--zj-blue-bg);
-        color: var(--zj-blue);
+        background: var(--zj-accent-bg);
+        color: var(--zj-accent);
         font-weight: 600;
       }
 
@@ -86,7 +87,7 @@
 
       .zj-demo-font-check {
         background: var(--zj-panel);
-        border-radius: 20px;
+        border-radius: var(--zj-radius-card);
         padding: 14px 16px;
         display: flex;
         flex-direction: column;
@@ -123,10 +124,10 @@
       .zj-demo-log {
         background: var(--zj-panel);
         border: 1px solid var(--zj-line);
-        border-radius: 14px;
+        border-radius: var(--zj-radius-menu);
         padding: 10px 14px;
         font-size: 12px;
-        color: var(--zj-blue);
+        color: var(--zj-accent);
         font-variant-numeric: tabular-nums;
       }
 
@@ -161,7 +162,7 @@
         margin: 0 auto;
         background: var(--zj-bg);
         padding: 20px;
-        border-radius: 28px;
+        border-radius: var(--zj-radius-card-mobile);
         border: 1px solid var(--zj-line);
         overflow-x: auto;
       }
@@ -200,7 +201,7 @@
         max-width: 390px;
         background: var(--zj-bg);
         border: 1px solid var(--zj-line);
-        border-radius: 28px;
+        border-radius: var(--zj-radius-card-mobile);
         padding: 16px;
         overflow: hidden;
       }

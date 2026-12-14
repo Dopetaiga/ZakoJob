@@ -18,6 +18,70 @@ function board(page: Page, mode: 'expand' | 'swipe'): Locator {
   return page.locator('#demo-app .zj-mobile-board').nth(mode === 'expand' ? 0 : 1);
 }
 
+async function expectSeparatedJobs(cards: Locator, desktop: boolean): Promise<void> {
+  const rows = await cards.evaluateAll(items =>
+    items.map(item => {
+      const { top, bottom, height } = item.getBoundingClientRect();
+      return { top, bottom, height };
+    }),
+  );
+  expect(rows.length).toBeGreaterThan(1);
+  for (const [i, row] of rows.entries()) {
+    if (desktop) expect(row.height).toBeGreaterThanOrEqual(132);
+    if (i) expect(row.top - rows[i - 1]!.bottom).toBeGreaterThanOrEqual(12);
+  }
+}
+
+test('清单在宽桌面对齐最新进展，收窄后底栏不遮住末行操作', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await page.goto(new URL('schedule-demo.html?scene=dense-month', server.baseUrl).href);
+  await page.locator('.zj-desktop-card').first().waitFor();
+  const avatar = page.locator('.zj-app-brand-wrap img');
+  await expect(avatar).toHaveAttribute('alt', '');
+  await avatar.evaluate((image: HTMLImageElement) => image.decode());
+  await expect(avatar).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1440, 1366, 1200, 1024, 768]) {
+    await page.setViewportSize({ width, height: 920 });
+    await expect(page.locator('.zj-workspace-calendar')).toHaveCount(width >= 1200 ? 1 : 0);
+    await expectSeparatedJobs(page.locator('.zj-desktop-card'), true);
+    const column = page.locator('.zj-list-columns').getByText('最新进展');
+    const left = (await column.boundingBox())!.x;
+    const positions = await page.locator('.zj-desktop-card .zj-step[data-current]').evaluateAll(
+      steps => steps.map(step => step.getBoundingClientRect().left),
+    );
+    expect(positions.length).toBeGreaterThan(2);
+    for (const x of positions) expect(Math.abs(x - left)).toBeLessThan(1);
+    await expectNoHorizontalOverflow(page);
+  }
+
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    // 上一轮会验证滚动位置恢复，检查下一种宽度的顶栏前先回到页首。
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(avatar).toBeInViewport();
+    const more = page.locator('.zj-mobile-card .zj-more-btn').last();
+    await more.waitFor();
+    await expectSeparatedJobs(page.locator('.zj-mobile-card'), false);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const nav = await page.locator('.zj-view-nav').boundingBox();
+    const button = await more.boundingBox();
+    expect(nav!.y + nav!.height).toBeCloseTo(760, 0);
+    expect(button!.y + button!.height).toBeLessThanOrEqual(nav!.y);
+    await more.click({ trial: true });
+    await expectNoHorizontalOverflow(page);
+    const previous = await page.evaluate(() => window.scrollY);
+    expect(previous).toBeGreaterThan(0);
+    for (const view of ['timeline', 'calendar']) {
+      await page.locator(`.zj-view-tab[data-page="${view}"]`).click();
+      await expect(page.locator('.zj-schedule-page-head')).toBeInViewport();
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    }
+    await page.locator('.zj-view-tab[data-page="board"]').click();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(previous);
+  }
+});
+
 test('正式手机时间线随宽度显示节点，从最新回看到最早，更新仍指向末节点', async ({ page }) => {
   await page.goto(server.demoUrl);
   for (const width of [320, 390, 430]) {

@@ -147,10 +147,14 @@ export function createJobBoardApp(
 
   const brandWrap = document.createElement('div');
   brandWrap.className = 'zj-app-brand-wrap';
+  const avatar = document.createElement('img');
+  avatar.className = 'zj-app-avatar';
+  avatar.src = './icons/job-192.png';
+  avatar.alt = '';
   const brand = document.createElement('span');
   brand.className = 'zj-app-brand';
   brand.textContent = '扎口Job';
-  brandWrap.append(brand);
+  brandWrap.append(avatar, brand);
 
   const topActions = document.createElement('div');
   topActions.className = 'zj-app-top-actions';
@@ -170,7 +174,6 @@ export function createJobBoardApp(
   settingsBtn.append(createIcon('settings-2'));
 
   topActions.append(refreshBtn, settingsBtn);
-  topbar.append(brandWrap, topActions);
   let boardAddJobBtn: HTMLButtonElement | null = null;
   const findAddJobButton = () => boardAddJobBtn?.isConnected ? boardAddJobBtn : settingsBtn;
 
@@ -197,7 +200,8 @@ export function createJobBoardApp(
     onSelectPage: (page) => switchPage(page),
   });
 
-  main.append(navBar.element, feedbackBanner.element, workspaceHost);
+  topbar.append(brandWrap, navBar.element, topActions);
+  main.append(feedbackBanner.element, workspaceHost);
 
   const detailDialog = createJobDetailDialog();
 
@@ -684,7 +688,7 @@ export function createJobBoardApp(
     aboutOpenByDefault: false,
   });
 
-  const switchPage = (nextPage: SchedulePageId, restoreScroll = true): void => {
+  const switchPage = (nextPage: SchedulePageId): void => {
     const device = getActiveDevice();
     const target = normalizePageForDevice(
       nextPage,
@@ -697,8 +701,11 @@ export function createJobBoardApp(
     }
     navState.activePage = target;
     renderModules();
-    if (target === 'board' && restoreScroll) {
+    if (target === 'board') {
       restoreBoardScrollY(navState);
+    } else if (typeof window !== 'undefined') {
+      // 底栏可从长清单的任意位置切换，日程页从日期和导航开始读。
+      window.scrollTo?.({ top: 0 });
     }
   };
 
@@ -927,7 +934,7 @@ export function createJobBoardApp(
       const calendarAside = document.createElement('aside');
       calendarAside.className = 'zj-workspace-calendar';
       calendarAside.setAttribute('aria-label', '岗位月历');
-      calendarAside.append(createCalendarView(jobs, scheduleState, handleScheduleSelect));
+      calendarAside.append(createCalendarView(jobs, scheduleState, handleScheduleSelect, 'sidebar'));
 
       grid.append(primaryCol, calendarAside);
       workspaceHost.append(grid);

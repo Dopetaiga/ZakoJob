@@ -10,16 +10,12 @@ import {
 import {
   formatStepInlineText,
   formatStepTitle,
-  formatUrlDisplay,
   getJobDisplayName,
   getLatestStep,
   getResultLabel,
   getStepTimeDisplay,
   getStepVisualTone,
-  hasMetadata,
   isEditableStepKind,
-  isLinkOnlyJob,
-  sanitizeHttpUrl,
   sortJobsByStar,
 } from '../format.ts';
 import { createIcon } from '../icons';
@@ -31,6 +27,7 @@ import type {
   MobileHistoryMode,
   MobileMenuContainer,
 } from '../types';
+import { createJobIdentity } from './job-identity.ts';
 import { createEmptyBoardState } from './empty-state';
 import {
   createCardActionsGroup,
@@ -251,7 +248,6 @@ export function createMobileJobBoard(
     const mode = currentOptions.mode;
     const callbacks = currentOptions.callbacks;
     const displayName = getJobDisplayName(job);
-    const linkOnly = isLinkOnlyJob(job);
     const steps = job.steps;
     const latestStep = getLatestStep(job);
     const isExpanded = expandedIds.has(job.id);
@@ -263,132 +259,7 @@ export function createMobileJobBoard(
     card.dataset.jobId = job.id;
     card.setAttribute('aria-label', displayName);
 
-    // Header
-    const header = document.createElement('div');
-    header.className = 'zj-mobile-header';
-
-    const heading = document.createElement('div');
-    heading.className = 'zj-mobile-heading';
-
-    const safeUrl = sanitizeHttpUrl(job.url);
-
-    const appendTitleActions = (line: HTMLElement): void => {
-      if (job.result) {
-        const resultBadge = document.createElement('span');
-        resultBadge.className = `zj-result-badge${job.result === 'declined' ? ' is-declined' : ''}`;
-        resultBadge.textContent = getResultLabel(job.result);
-        line.append(resultBadge);
-      }
-      const needsSupplementHighlight =
-        !job.company.trim() || !job.position.trim();
-      if (callbacks?.onRequestEditDetails && needsSupplementHighlight) {
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'zj-title-edit-btn is-supplement-highlight';
-        editBtn.dataset.action = 'edit-details';
-        editBtn.setAttribute('aria-label', `补资料 · ${displayName}`);
-        editBtn.textContent = '补资料';
-        editBtn.addEventListener('click', () => {
-          callbacks.onRequestEditDetails?.(job);
-        });
-        line.append(editBtn);
-      }
-    };
-
-    if (linkOnly && job.url) {
-      const linkRow = document.createElement('div');
-      linkRow.className = 'zj-company-line';
-      if (safeUrl) {
-        const anchor = document.createElement('a');
-        anchor.className = 'zj-link-primary';
-        anchor.href = safeUrl;
-        anchor.target = '_blank';
-        anchor.rel = 'noopener noreferrer';
-        anchor.append(
-          createIcon('link'),
-          document.createTextNode(formatUrlDisplay(safeUrl)),
-          createIcon('arrow-up-right'),
-        );
-        linkRow.append(anchor);
-      } else {
-        const span = document.createElement('span');
-        span.className = 'zj-link-primary';
-        span.append(
-          createIcon('link'),
-          document.createTextNode(formatUrlDisplay(job.url)),
-        );
-        linkRow.append(span);
-      }
-      appendTitleActions(linkRow);
-      heading.append(linkRow);
-    } else {
-      const companyRow = document.createElement('div');
-      companyRow.className = 'zj-company-line';
-      const companyEl = document.createElement('h2');
-      companyEl.className = 'zj-mobile-company';
-      companyEl.textContent = job.company.trim() || '公司待补充';
-      companyRow.append(companyEl);
-      appendTitleActions(companyRow);
-
-      const roleEl = document.createElement('p');
-      roleEl.className = 'zj-mobile-role';
-      roleEl.textContent = job.position.trim() || '职位待补充';
-      heading.append(companyRow, roleEl);
-    }
-
-    if (hasMetadata(job) || (!linkOnly && Boolean(safeUrl))) {
-      const metaLine = document.createElement('div');
-      metaLine.className = 'zj-meta-line';
-      const parts: string[] = [];
-      if (job.location?.trim()) parts.push(job.location.trim());
-      if (job.salary?.trim()) parts.push(job.salary.trim());
-      if (parts.length > 0) {
-        const span = document.createElement('span');
-        span.textContent = parts.join(' · ');
-        metaLine.append(span);
-      }
-      if (!linkOnly && safeUrl) {
-        const originLink = document.createElement('a');
-        originLink.className = 'zj-inline-link';
-        originLink.href = safeUrl;
-        originLink.target = '_blank';
-        originLink.rel = 'noopener noreferrer';
-        originLink.append(
-          document.createTextNode(formatUrlDisplay(safeUrl)),
-          createIcon('arrow-up-right'),
-        );
-        metaLine.append(originLink);
-      }
-      if (job.jd?.trim() && callbacks?.onInspectDetails) {
-        const detailBtn = document.createElement('button');
-        detailBtn.type = 'button';
-        detailBtn.className = 'zj-text-btn';
-        detailBtn.dataset.action = 'inspect-details';
-        detailBtn.textContent = '查看 JD';
-        detailBtn.addEventListener('click', () => callbacks.onInspectDetails?.(job));
-        metaLine.append(detailBtn);
-      }
-      if (metaLine.childNodes.length > 0) {
-        heading.append(metaLine);
-      }
-    }
-
-    const starBtn = document.createElement('button');
-    starBtn.type = 'button';
-    starBtn.className = `zj-mobile-star${job.starred ? ' is-starred' : ''}`;
-    starBtn.dataset.action = 'toggle-star';
-    starBtn.setAttribute('aria-pressed', String(job.starred));
-    starBtn.setAttribute(
-      'aria-label',
-      `${job.starred ? '取消星标' : '星标'}${displayName}`,
-    );
-    starBtn.append(createIcon('star'));
-    starBtn.addEventListener('click', () => {
-      callbacks?.onToggleStar?.(job, !job.starred);
-    });
-
-    header.append(heading, starBtn);
-    card.append(header);
+    card.append(createJobIdentity(job, 'mobile', callbacks));
 
     // Progress body + footer left control
     let footLeftEl: HTMLElement | null = null;

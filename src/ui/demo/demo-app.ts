@@ -37,7 +37,7 @@ export function mountDemoApp(container: HTMLElement): void {
   let mobileWidth: MobileWidthPreset = '390';
   let menuContainer: 'inline' | 'sheet' = 'sheet';
   let fontFallback = false;
-  let lastActionLog = '就绪：可验证轻卡片、横向时间线回看、卡面主动作与「更多」菜单。';
+  let lastActionLog = '就绪：可验证岗位清单、横向时间线回看、卡面主动作与「更多」菜单。';
 
   const appRoot = document.createElement('div');
   appRoot.className = 'zj-ui-scope zj-demo-shell';

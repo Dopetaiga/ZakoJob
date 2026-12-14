@@ -43,15 +43,25 @@ test.describe('1.2 桌面工作台', () => {
       .allTextContents();
     expect(stepTitles).toEqual(['已投递', '一面 · 已面', '二面 · 待面试']);
 
-    // 二面待面试：时间整体加粗（strong + 650 强调字重）。设计仅要求加粗，
-    // 实测 .zj-step-time 覆盖为正文色 #242424（与浅色基底一致）。
+    // 待面试强调时间，已面降为中性色。对照同一页的实际主题变量。
+    const colors = await page.locator('.zj-desktop-board').evaluate((board) => {
+      const sample = document.createElement('span');
+      board.append(sample);
+      sample.style.color = 'var(--zj-status-pending)';
+      const pending = getComputedStyle(sample).color;
+      sample.style.color = 'var(--zj-muted)';
+      const past = getComputedStyle(sample).color;
+      sample.remove();
+      return { pending, past };
+    });
+    expect(colors.pending).not.toBe(colors.past);
     const pendingTime = page.locator(
       '[data-job-id="qinghe"] [data-step-id="qinghe-s3"] .zj-step-time',
     );
     await expect(pendingTime).toHaveText('周五 15:00');
     expect(await pendingTime.evaluate((el) => el.tagName)).toBe('STRONG');
     await expect(pendingTime).toHaveCSS('font-weight', '650');
-    await expect(pendingTime).toHaveCSS('color', 'rgb(36, 36, 36)');
+    await expect(pendingTime).toHaveCSS('color', colors.pending);
 
     // 一面已面：时间降低字重回看（span、400、中性灰）
     const pastTime = page.locator(
@@ -60,7 +70,7 @@ test.describe('1.2 桌面工作台', () => {
     await expect(pastTime).toHaveText('周二 14:00');
     expect(await pastTime.evaluate((el) => el.tagName)).toBe('SPAN');
     await expect(pastTime).toHaveCSS('font-weight', '400');
-    await expect(pastTime).toHaveCSS('color', 'rgb(107, 107, 107)');
+    await expect(pastTime).toHaveCSS('color', colors.past);
 
     // 仅链接样本可识别且可打开（限定桌面卡，链接同样出现在两个手机候选中）
     const linkCard = page.locator(

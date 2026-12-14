@@ -47,8 +47,8 @@ function injectDemoStyles(): void {
     .zj-schedule-demo-badge {
       padding: 2px 7px;
       border-radius: var(--zj-radius-badge, 4px);
-      background: var(--zj-blue-bg);
-      color: var(--zj-blue);
+      background: var(--zj-accent-bg);
+      color: var(--zj-accent);
       font-weight: 600;
       font-variant-numeric: tabular-nums;
     }
@@ -78,8 +78,8 @@ function injectDemoStyles(): void {
       background: var(--zj-soft);
     }
     .zj-schedule-demo-chip.is-active {
-      background: var(--zj-blue-bg);
-      color: var(--zj-blue);
+      background: var(--zj-accent-bg);
+      color: var(--zj-accent);
       font-weight: 600;
     }
     .zj-schedule-demo-tools {

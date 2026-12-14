@@ -97,7 +97,7 @@ export function createScheduleNavBar(
       btn.dataset.action = 'switch-view';
       btn.dataset.page = item.id;
       btn.setAttribute('aria-current', active ? 'page' : 'false');
-      btn.textContent = item.label;
+      btn.append(createIcon(item.id), document.createTextNode(item.label));
       btn.addEventListener('click', () => {
         current.onSelectPage(item.id);
       });

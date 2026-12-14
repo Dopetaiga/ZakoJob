@@ -7,16 +7,11 @@ import {
   restoreCardFocus,
 } from '../focus.ts';
 import {
-  formatUrlDisplay,
   getJobDisplayName,
-  getResultLabel,
-  hasMetadata,
-  isLinkOnlyJob,
-  sanitizeHttpUrl,
   sortJobsByStar,
 } from '../format.ts';
-import { createIcon } from '../icons';
 import type { BoardHandle, JobBoardCallbacks, JobCardData } from '../types';
+import { createJobIdentity } from './job-identity.ts';
 import { createEmptyBoardState } from './empty-state';
 import {
   createCardActionsGroup,
@@ -50,139 +45,17 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
   } = options;
 
   const displayName = getJobDisplayName(job);
-  const linkOnly = isLinkOnlyJob(job);
   const card = document.createElement('article');
   card.className = 'zj-desktop-card';
-  if (linkOnly && job.steps.length === 0) {
-    card.classList.add('is-link-empty');
-  }
   if (job.result !== null) {
     card.classList.add('is-ended');
   }
   card.dataset.jobId = job.id;
   card.setAttribute('aria-label', displayName);
 
-  // 1. 岗位识别列
-  const identity = document.createElement('div');
-  identity.className = 'zj-desktop-identity';
+  const identity = createJobIdentity(job, 'desktop', callbacks);
 
-  const companyLine = document.createElement('div');
-  companyLine.className = 'zj-company-line';
-
-  const safeUrl = sanitizeHttpUrl(job.url);
-
-  if (linkOnly && job.url) {
-    if (safeUrl) {
-      const link = document.createElement('a');
-      link.className = 'zj-link-primary';
-      link.href = safeUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.append(
-        createIcon('link'),
-        document.createTextNode(formatUrlDisplay(safeUrl)),
-        createIcon('arrow-up-right'),
-      );
-      companyLine.append(link);
-    } else {
-      const textOnly = document.createElement('span');
-      textOnly.className = 'zj-link-primary';
-      textOnly.append(
-        createIcon('link'),
-        document.createTextNode(formatUrlDisplay(job.url)),
-      );
-      companyLine.append(textOnly);
-    }
-  } else {
-    const h2 = document.createElement('h2');
-    h2.className = 'zj-company-name';
-    h2.textContent = job.company.trim() || '公司待补充';
-    companyLine.append(h2);
-  }
-
-  const starBtn = document.createElement('button');
-  starBtn.type = 'button';
-  starBtn.className = `zj-star-btn${job.starred ? ' is-starred' : ''}`;
-  starBtn.dataset.action = 'toggle-star';
-  starBtn.setAttribute('aria-pressed', String(job.starred));
-  starBtn.setAttribute(
-    'aria-label',
-    `${job.starred ? '取消星标' : '星标'}${displayName}`,
-  );
-  starBtn.append(createIcon('star'));
-  starBtn.addEventListener('click', () => {
-    callbacks?.onToggleStar?.(job, !job.starred);
-  });
-  companyLine.append(starBtn);
-
-  if (job.result) {
-    const resultBadge = document.createElement('span');
-    resultBadge.className = `zj-result-badge${job.result === 'declined' ? ' is-declined' : ''}`;
-    resultBadge.textContent = getResultLabel(job.result);
-    companyLine.append(resultBadge);
-  }
-
-  const needsSupplementHighlight = !job.company.trim() || !job.position.trim();
-  if (callbacks?.onRequestEditDetails && needsSupplementHighlight) {
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'zj-title-edit-btn is-supplement-highlight';
-    editBtn.dataset.action = 'edit-details';
-    editBtn.setAttribute('aria-label', `补资料 · ${displayName}`);
-    editBtn.textContent = '补资料';
-    editBtn.addEventListener('click', () => {
-      callbacks.onRequestEditDetails?.(job);
-    });
-    companyLine.append(editBtn);
-  }
-
-  identity.append(companyLine);
-
-  if (!linkOnly) {
-    const role = document.createElement('p');
-    role.className = 'zj-role-desktop';
-    role.textContent = job.position.trim() || '职位待补充';
-    identity.append(role);
-  }
-
-  if (hasMetadata(job) || (!linkOnly && Boolean(safeUrl))) {
-    const metaLine = document.createElement('div');
-    metaLine.className = 'zj-meta-line';
-    const metaTextParts: string[] = [];
-    if (job.location?.trim()) metaTextParts.push(job.location.trim());
-    if (job.salary?.trim()) metaTextParts.push(job.salary.trim());
-    if (metaTextParts.length > 0) {
-      const span = document.createElement('span');
-      span.textContent = metaTextParts.join(' · ');
-      metaLine.append(span);
-    }
-    if (!linkOnly && safeUrl) {
-      const originLink = document.createElement('a');
-      originLink.className = 'zj-inline-link';
-      originLink.href = safeUrl;
-      originLink.target = '_blank';
-      originLink.rel = 'noopener noreferrer';
-      originLink.append(
-        document.createTextNode(formatUrlDisplay(safeUrl)),
-        createIcon('arrow-up-right'),
-      );
-      metaLine.append(originLink);
-    }
-    if (job.jd?.trim() && callbacks?.onInspectDetails) {
-      const detailBtn = document.createElement('button');
-      detailBtn.type = 'button';
-      detailBtn.className = 'zj-text-btn';
-      detailBtn.dataset.action = 'inspect-details';
-      detailBtn.textContent = '查看 JD';
-      detailBtn.addEventListener('click', () => callbacks.onInspectDetails?.(job));
-      metaLine.append(detailBtn);
-    }
-    if (metaLine.childNodes.length > 0) {
-      identity.append(metaLine);
-    }
-  }
-
-  // 2. 横向进展列
+  // 横向进展列
   let middleEl: HTMLElement;
   if (job.steps.length === 0) {
     const emptySteps = document.createElement('div');
@@ -197,7 +70,7 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
     });
   }
 
-  // 3. 操作列（主动作 + 预测下阶段 + 稳定「更多」入口）
+  // 操作列
   const actions = createCardActionsGroup({
     job,
     callbacks,
@@ -346,6 +219,16 @@ export function createDesktopJobBoard(
       );
       return;
     }
+
+    const columns = document.createElement('div');
+    columns.className = 'zj-list-columns';
+    columns.setAttribute('aria-hidden', 'true');
+    for (const title of ['公司与岗位', '过往进展', '最新进展', '操作']) {
+      const label = document.createElement('span');
+      label.textContent = title;
+      columns.append(label);
+    }
+    root.append(columns);
 
     const list = document.createElement('div');
     list.className = 'zj-desktop-list';

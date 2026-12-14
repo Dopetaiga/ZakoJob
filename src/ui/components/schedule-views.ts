@@ -74,27 +74,14 @@ function sortEventsForDay(events: readonly ScheduleEvent[]): ScheduleEvent[] {
   });
 }
 
-function getEventKindTone(event: ScheduleEvent): 'interview' | 'deadline' | 'offer' {
-  if (
-    event.label === '书面 Offer' ||
-    event.status === '答复期限' ||
-    event.label.includes('笔试') ||
-    event.status === '待完成' ||
-    event.status === '已完成'
-  ) {
-    return 'deadline';
-  }
-  return 'interview';
+function getEventKindTone(event: ScheduleEvent): 'interview' | 'deadline' {
+  return event.status === '待面试' || event.status === '已面' ? 'interview' : 'deadline';
 }
 
 function formatCalendarEventSummary(event: ScheduleEvent): string {
-  const kindText =
-    event.status === '待完成'
-      ? '笔试截止'
-      : event.status === '答复期限'
-        ? '答复截至'
-        : event.status;
-  return `${event.label} · ${kindText}`;
+  if (event.status === '待完成') return '笔试截止';
+  if (event.status === '答复期限') return '书面 Offer · 答复截至';
+  return event.label;
 }
 
 export function createScheduleViewState(today: Date = new Date()): ScheduleViewState {
@@ -116,17 +103,21 @@ export function createCalendarView(
   jobs: readonly JobCardData[],
   state: ScheduleViewState,
   onSelect: (jobId: string, stepId: string) => void,
+  placement: 'page' | 'sidebar' = 'page',
 ): HTMLElement {
   const root = document.createElement('section');
   root.className = 'zj-calendar-view';
+  if (placement === 'sidebar') root.classList.add('is-sidebar');
   root.setAttribute('aria-label', '岗位月历');
 
   const activeEvents = listScheduleEvents(jobs).filter((ev) => ev.active);
   const eventsByDate = new Map<string, ScheduleEvent[]>();
+  let busiestDay = 0;
   for (const ev of activeEvents) {
     const list = eventsByDate.get(ev.date) ?? [];
     list.push(ev);
     eventsByDate.set(ev.date, list);
+    busiestDay = Math.max(busiestDay, list.length);
   }
 
   const jobNameById = new Map<string, string>();
@@ -161,7 +152,7 @@ export function createCalendarView(
     prevBtn.dataset.action = 'calendar-prev-month';
     prevBtn.dataset.focusKey = 'cal-prev';
     prevBtn.setAttribute('aria-label', '上个月');
-    prevBtn.append(createIcon('chevron-left'), document.createTextNode('上月'));
+    prevBtn.append(createIcon('chevron-left'));
     prevBtn.addEventListener('click', () => {
       state.calendarMonth = shiftMonth(state.calendarMonth, -1);
       if (!state.selectedDate.startsWith(state.calendarMonth)) {
@@ -188,7 +179,7 @@ export function createCalendarView(
     nextBtn.dataset.action = 'calendar-next-month';
     nextBtn.dataset.focusKey = 'cal-next';
     nextBtn.setAttribute('aria-label', '下个月');
-    nextBtn.append(document.createTextNode('下月'), createIcon('chevron-right'));
+    nextBtn.append(createIcon('chevron-right'));
     nextBtn.addEventListener('click', () => {
       state.calendarMonth = shiftMonth(state.calendarMonth, 1);
       if (!state.selectedDate.startsWith(state.calendarMonth)) {
@@ -199,7 +190,6 @@ export function createCalendarView(
 
     controls.append(prevBtn, todayBtn, nextBtn);
     head.append(titleGroup, controls);
-    root.append(head);
 
     // Calendar days grid (with ARIA grid -> row -> columnheader/gridcell structure)
     const match = /^(\d{4})-(\d{2})$/.exec(state.calendarMonth);
@@ -249,7 +239,10 @@ export function createCalendarView(
         cell.type = 'button';
         cell.className = 'zj-cal-cell';
         if (isOutside) cell.classList.add('is-outside');
-        if (isToday) cell.classList.add('is-today');
+        if (isToday) {
+          cell.classList.add('is-today');
+          cell.setAttribute('aria-current', 'date');
+        }
         if (isSelected) cell.classList.add('is-selected');
         cell.dataset.date = dateKey;
         cell.dataset.focusKey = `cal-day:${dateKey}`;
@@ -319,8 +312,6 @@ export function createCalendarView(
       grid.append(weekRow);
     }
 
-    root.append(grid);
-
     // Selected-day full agenda list
     const agenda = document.createElement('section');
     agenda.className = 'zj-cal-agenda';
@@ -329,14 +320,16 @@ export function createCalendarView(
     const selectedEvents = sortEventsForDay(eventsByDate.get(state.selectedDate) ?? []);
     const agendaHead = document.createElement('div');
     agendaHead.className = 'zj-cal-agenda-head';
-    const agendaTitle = document.createElement('h3');
+    const agendaTitle = document.createElement('h2');
     agendaTitle.className = 'zj-cal-agenda-title';
-    agendaTitle.textContent = `${formatDayHeading(state.selectedDate)}${
-      state.selectedDate === state.today ? '（今天）' : ''
-    }`;
+    const dayHeading = formatDayHeading(state.selectedDate);
+    const selectedToday = state.selectedDate === state.today;
+    agendaTitle.textContent = selectedToday ? '今天的安排' : dayHeading;
     const agendaCount = document.createElement('span');
     agendaCount.className = 'zj-cal-agenda-count';
-    agendaCount.textContent = `${selectedEvents.length} 项安排`;
+    agendaCount.textContent = selectedToday
+      ? `${dayHeading} · ${selectedEvents.length} 项`
+      : `${selectedEvents.length} 项安排`;
     agendaHead.append(agendaTitle, agendaCount);
     agenda.append(agendaHead);
 
@@ -362,17 +355,26 @@ export function createCalendarView(
         const companyEl = document.createElement('span');
         companyEl.className = 'zj-schedule-event-company';
         const displayName = jobNameById.get(ev.jobId) || ev.company || ev.position || '未命名岗位';
-        companyEl.textContent = ev.position && ev.company ? `${ev.company} · ${ev.position}` : displayName;
+        companyEl.textContent = displayName;
+        main.append(companyEl);
+        if (ev.company.trim() && ev.position.trim()) {
+          const position = document.createElement('span');
+          position.className = 'zj-schedule-event-position';
+          position.textContent = ev.position.trim();
+          main.append(position);
+        }
         const kindEl = document.createElement('span');
         kindEl.className = 'zj-schedule-event-kind';
         kindEl.textContent = formatCalendarEventSummary(ev);
-        main.append(companyEl, kindEl);
 
         const timeEl = document.createElement('span');
         timeEl.className = 'zj-schedule-event-time';
         timeEl.textContent = ev.time ? ev.time : '';
 
-        btn.append(main, timeEl);
+        const track = document.createElement('span');
+        track.className = 'zj-schedule-event-track';
+        track.setAttribute('aria-hidden', 'true');
+        btn.append(timeEl, track, main, kindEl);
         btn.addEventListener('click', () => {
           onSelect(ev.jobId, ev.stepId);
         });
@@ -381,7 +383,13 @@ export function createCalendarView(
       agenda.append(list);
     }
 
-    root.append(agenda);
+    // Keep the month grid in place while selecting days, and the tab order in reading order.
+    if (placement === 'sidebar') {
+      agenda.style.setProperty('--zj-agenda-rows', String(Math.max(1, Math.min(4, busiestDay))));
+      root.append(agenda, head, grid);
+    } else {
+      root.append(head, grid, agenda);
+    }
     restoreFocusKey(
       root,
       activeFocusKey,
@@ -650,8 +658,7 @@ export function createScheduleTimelineView(
                 nodeBtn.classList.add('is-settled');
               } else {
                 const tone = getEventKindTone(ev);
-                if (tone === 'offer') nodeBtn.classList.add('is-offer');
-                else if (tone === 'deadline') nodeBtn.classList.add('is-deadline');
+                if (tone === 'deadline') nodeBtn.classList.add('is-deadline');
                 else nodeBtn.classList.add('is-pending');
               }
 

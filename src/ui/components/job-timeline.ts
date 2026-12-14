@@ -51,6 +51,10 @@ export function createJobTimeline(
     const li = document.createElement('li');
     li.className = 'zj-step';
     li.dataset.stepId = step.id;
+    li.dataset.kind = step.kind;
+    if (step.kind === 'assessment' && !step.completed && step.deadline) {
+      li.classList.add('is-deadline');
+    }
     const tone = getStepVisualTone(step);
     if (tone === 'pending') li.classList.add('is-pending');
     if (tone === 'offer') li.classList.add('is-offer');
