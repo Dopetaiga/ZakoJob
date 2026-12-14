@@ -1,4 +1,8 @@
-# ZakoJob
+<h1 align="center">
+  <img src="public/icons/job-192.png" width="112" height="112" alt="扎口Job 金发头像">
+  <br>
+  ZakoJob
+</h1>
 
 扎口Job 是一款个人求职看板。按岗位记录投递和面试进展，在同一张日历上查看面试时间、笔试截止日和 Offer 答复期限。
 
