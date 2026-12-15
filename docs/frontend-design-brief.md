@@ -1,6 +1,6 @@
 # 扎口Job · 前端设计交接简报
 
-> 此文保留出稿前的任务与讨论背景。2026-11-26 已整理出正式的[前端设计基底](design/DESIGN.md)与[前端实施提案](../openspec/changes/present-job-board/proposal.md)。手机两种历史交互均留到真机比较后再选，最新约定见设计基底。
+> 此文保留出稿前的任务与讨论背景。已整理出正式的[前端设计基底](design/DESIGN.md)与[工作台规范](../openspec/specs/job-board-workspace/spec.md)，最新约定以正式设计基底与主规范为准。
 
 ## 这轮请你做什么
 
@@ -60,6 +60,6 @@
 
 业务和数据已有规划提案，当前处于待实施阶段。旧版「下一站」的两套原型页面未随本仓库分发，仅作项目来历背景。新设计使用「扎口Job」名称和本简报约定的首版范围。
 
-- [岗位追踪的验收场景](../openspec/changes/track-job-applications/specs/job-application-tracking/spec.md)
-- [本地和 Sites 的保存行为](../openspec/changes/persist-job-data/specs/job-board-persistence/spec.md)
-- [备份与恢复边界](../openspec/changes/persist-job-data/specs/job-board-backup/spec.md)
+- [岗位追踪的验收场景](../openspec/specs/job-application-tracking/spec.md)
+- [本地和 Sites 的保存行为](../openspec/specs/job-board-persistence/spec.md)
+- [备份与恢复边界](../openspec/specs/job-board-backup/spec.md)

@@ -6,9 +6,9 @@
 
 | 要查什么 | 去哪里看 |
 | --- | --- |
-| 岗位、节点、结果、撤回的行为 | [岗位追踪规范](../../openspec/changes/track-job-applications/specs/job-application-tracking/spec.md) |
-| 保存、版本冲突、布局、导入导出 | [持久化规范](../../openspec/changes/persist-job-data/specs/job-board-persistence/spec.md)、[备份规范](../../openspec/changes/persist-job-data/specs/job-board-backup/spec.md) |
-| 页面功能、实施顺序与验收 | [前端提案](../../openspec/changes/present-job-board/proposal.md) |
+| 岗位、节点、结果、撤回的行为 | [岗位追踪规范](../../openspec/specs/job-application-tracking/spec.md) |
+| 保存、版本冲突、布局、导入导出 | [持久化规范](../../openspec/specs/job-board-persistence/spec.md)、[备份规范](../../openspec/specs/job-board-backup/spec.md) |
+| 页面功能、一致性与验收 | [工作台规范](../../openspec/specs/job-board-workspace/spec.md)、[一致性规范](../../openspec/specs/workspace-ux-consistency/spec.md) |
 | 布局与视觉 | 本文与[视觉变量](tokens.css)，数值以 CSS 为准。[设计思路](DESIGN-RATIONALE.md)记录取舍 |
 | 对照布局和局部交互 | 原始设计包未随本仓库分发，外观对照以本文与[视觉变量](tokens.css)为准 |
 
@@ -67,7 +67,7 @@
 
 ## 日历与跨岗位时间线
 
-岗位日历与跨岗位时间线已在正式工作台实现，均由同一份日程投影（`listScheduleEvents`）从已读取的岗位卡生成，无需刷新：在日历或时间线中定位并修改后回到原岗位卡直接读取最新状态（若当前启用了状态筛选且目标岗位不在该分类中，则自动切回「全部」），切回同页视图时也读取最新岗位数据。日历按月浏览面试与截止、选日查看完整有效安排并定位来源岗位；时间线按岗位分行对齐共同日期轴，与岗位列表共享「活跃优先、星标优先、新投递置顶」排序，支持回看与向前浏览。宽桌面（1200px 及以上）岗位列表与右侧栏并排，右侧栏「岗位月历」固定置顶、选中日安排在月历下方展开滚动，时间线独占整行；中等宽度按内容可用宽度切回单栏，手机从导航进入日历或时间线，返回时保留列表位置。方向细节见[日程视图提案](../../openspec/changes/view-job-schedule/proposal.md)。
+岗位日历与跨岗位时间线已在正式工作台实现，均由同一份日程投影（`listScheduleEvents`）从已读取的岗位卡生成，无需刷新：在日历或时间线中定位并修改后回到原岗位卡直接读取最新状态（若当前启用了状态筛选且目标岗位不在该分类中，则自动切回「全部」），切回同页视图时也读取最新岗位数据。日历按月浏览面试与截止、选日查看完整有效安排并定位来源岗位；时间线按岗位分行对齐共同日期轴，与岗位列表共享「活跃优先、星标优先、新投递置顶」排序，支持回看与向前浏览。宽桌面（1200px 及以上）岗位列表与右侧栏并排，右侧栏「岗位月历」固定置顶、选中日安排在月历下方展开滚动，时间线独占整行；中等宽度按内容可用宽度切回单栏，手机从导航进入日历或时间线，返回时保留列表位置。规范细节见[日程规范](../../openspec/specs/job-schedule/spec.md)。
 
 ## 状态推进与保存
 

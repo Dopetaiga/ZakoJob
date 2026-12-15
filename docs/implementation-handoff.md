@@ -14,10 +14,10 @@
 
 | 本文简称 | 实施依据 | 负责人向下一环节交付什么 |
 | --- | --- | --- |
-| 岗位 | [提案](../openspec/changes/track-job-applications/proposal.md) · [领域设计](../openspec/changes/track-job-applications/design.md) · [11 项任务](../openspec/changes/track-job-applications/tasks.md) | 平台无关的 TypeScript 岗位类型、公开业务动作、版本条件与可复用用例 |
-| 数据 | [提案](../openspec/changes/persist-job-data/proposal.md) · [适配器设计](../openspec/changes/persist-job-data/design.md) · [12 项任务](../openspec/changes/persist-job-data/tasks.md) | 同一套读写接口、IndexedDB 和私有 Sites/D1 两个实现、可双向恢复的 JSON 备份 |
-| 前端 | [提案](../openspec/changes/present-job-board/proposal.md) · [交互设计](../openspec/changes/present-job-board/design.md) · [18 项任务](../openspec/changes/present-job-board/tasks.md) | 接入真实数据的桌面、iOS 和 Android Web 工作台，含手机主屏幕入口 |
-| 日程 | [提案](../openspec/changes/view-job-schedule/proposal.md) · [9 项任务](../openspec/changes/view-job-schedule/tasks.md) | 岗位月历、跨岗位日期轴、隔离样例和响应式验证 |
+| 岗位 | [归档提案](../openspec/changes/archive/2026-12-15-track-job-applications/proposal.md) · [正式规范](../openspec/specs/job-application-tracking/spec.md) | 平台无关的 TypeScript 岗位类型、公开业务动作、版本条件与可复用用例 |
+| 数据 | [归档提案](../openspec/changes/archive/2026-12-15-persist-job-data/proposal.md) · [正式规范](../openspec/specs/job-board-persistence/spec.md) | 同一套读写接口、IndexedDB 和私有 Sites/D1 两个实现、可双向恢复的 JSON 备份 |
+| 前端 | [归档提案](../openspec/changes/archive/2026-12-15-present-job-board/proposal.md) · [正式规范](../openspec/specs/job-board-workspace/spec.md) | 接入真实数据的桌面、iOS 和 Android Web 工作台，含手机主屏幕入口 |
+| 日程 | [归档提案](../openspec/changes/archive/2026-12-15-view-job-schedule/proposal.md) · [正式规范](../openspec/specs/job-schedule/spec.md) | 岗位月历、跨岗位日期轴、隔离样例和响应式验证 |
 
 主管开工时先把项目入口和正式设计交给执行人。工作台使用已定的浅色 Miuix 方向、真实 MiSans 和卡片密度。原型与样稿用于对照外观，正式看板从零条岗位开始。本期做手动登记，邮件和 AI 操作留到后续。[项目入口](../AGENTS.md) · [设计基底](design/DESIGN.md) · [视觉变量](design/tokens.css)
 
