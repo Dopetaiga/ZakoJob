@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:sites": "node scripts/build-sites.mjs",
+    "sites:sync": "node scripts/prepare-sites-release.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"tests/**/*.test.ts\""

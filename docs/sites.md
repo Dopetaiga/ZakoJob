@@ -32,7 +32,7 @@ npm run build:sites
 
 构建结果包括前端资源 `dist/client/` 和 Worker 入口 `dist/server/index.js`。普通静态构建也会重写 `dist/`，打包前请确认这两个路径都存在。
 
-用 Sites 的 `site-workflow` 将源码推送到该站点的专属仓库并打包。保留 [drizzle](../drizzle/) 目录，平台会按迁移记录创建或更新数据表。将工具返回的 `project_id`、`commit_sha` 和同一次构建的 `archive` 交给 `save_version_and_deploy_private`，等发布成功后再配置站主。
+用 Sites 的 `site-workflow` 将源码推送到该站点的专属仓库并打包。在 Windows 环境中自动推送时，传入 `GIT_TERMINAL_PROMPT=0` 与 `-c credential.helper=`（临时 Git 凭据经标准输入传递），避免弹出 Git Credential Manager 凭据框。保留 [drizzle](../drizzle/) 目录，平台会按迁移记录创建或更新数据表。将工具返回的 `project_id`、`commit_sha` 和同一次构建的 `archive` 交给 `save_version_and_deploy_private`，等发布成功后再配置站主。
 
 ### 3. 绑定站主账号
 
@@ -45,7 +45,31 @@ npm run build:sites
 
 ## 更新已有站点
 
-先导出 JSON 备份。把新版代码同步到原部署副本，保留原有的 `project_id`、D1 绑定和 `OWNER_USER_ID`。重复[构建并发布](#2-构建并发布)，发布后刷新页面，检查原有岗位和日历。站主没有变更时，无需重复绑定。
+在主仓库根目录使用发布准备脚本同步白名单源码并核验构建产物。脚本会严格保留目标部署副本内的 `.openai/hosting.json`（原有的 `project_id`、D1 绑定与 `r2` 配置）、`.git/` 与 `node_modules/`，并清理白名单目录中已删除的旧源码文件。
+
+### 1. 预检与同步部署副本
+
+```sh
+# 只读预检：检查待同步文件与是否需要手工导出备份（不改盘、不构建）
+npm run sites:sync -- --dry-run --json
+
+# 同步到指定部署副本并执行构建校验（默认目标为 .sites-local/zako-job-release 或 $SITES_DEPLOY_DIR）
+npm run sites:sync -- --target <你的部署副本路径>
+```
+
+- 首次建站尚未填入 `project_id` 时可追加 `--init`；跳过构建仅同步时可追加 `--skip-build`。
+- 在 Windows PowerShell 5.1 中传递 `--target` 等脚本参数时，`--` 会被 PowerShell 截断，请改用 `npm run sites:sync '--' --target <你的部署副本路径>` 或直接运行 `node scripts/prepare-sites-release.mjs --target <你的部署副本路径>`。
+
+### 2. 按变更级别决定是否备份
+
+脚本会自动对比 `drizzle/`、`worker/`、`src/data/contract.ts`、`src/data/backup.ts`（及 `src/data/backup/`）与 `src/domain/`，忽略纯 `CRLF` / `LF` 换行差异并输出 `schemaChanged` 与 `backupRequired`：
+
+- **无存储结构变更更新（`backupRequired: false`）**：仅涉及前端界面、样式或静态资源调整，不涉及数据迁移或存储契约改动时，**可跳过手工登录导出 JSON 备份**。同步并发布后，打开站点只读核验原有岗位记录、日程与界面版本号即可。
+- **含迁移或数据结构变更更新（`backupRequired: true`）**：命中上述任一存储或迁移敏感路径的新增、修改或删除时，**发布前仍须先登录线上站点导出 JSON 备份**，再推送并部署新版本。
+
+### 3. 推送与发布
+
+同步完成后（脚本已校验 `dist/client/index.html` 与 `dist/server/index.js`），按[构建并发布](#2-构建并发布)推送站点专属仓库并部署。自动化推送时请继续设置 `GIT_TERMINAL_PROMPT=0` 与 `-c credential.helper=`（临时凭据通过标准输入提供），防止 Windows 弹出系统凭据窗口。站主没有变更时，无需重复绑定 `OWNER_USER_ID`。
 
 ## 无法读取岗位时
 
