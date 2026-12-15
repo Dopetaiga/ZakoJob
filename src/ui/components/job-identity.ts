@@ -6,9 +6,9 @@ import {
   sanitizeHttpUrl,
 } from '../format.ts';
 import { createIcon } from '../icons.ts';
-import type { JobBoardCallbacks, JobCardData } from '../types';
+import type { CompanyBoardEntry, JobBoardCallbacks, JobCardData } from '../types';
 
-function createCompanyMark(company: string): HTMLElement {
+export function createCompanyMark(company: string): HTMLElement {
   const mark = document.createElement('span');
   mark.className = 'zj-company-mark';
   mark.setAttribute('aria-hidden', 'true');
@@ -122,4 +122,89 @@ export function createJobIdentity(
   identity.append(createCompanyMark(job.company), heading);
   if (mobile) identity.append(star);
   return identity;
+}
+
+export interface CompanyGroupElementOptions {
+  entry: Extract<CompanyBoardEntry, { kind: 'group' }>;
+  expanded: boolean;
+  onToggle?: (companyKey: string) => void;
+  renderCards: () => HTMLElement[];
+}
+
+export function createCompanyGroupElement(
+  options: CompanyGroupElementOptions,
+): HTMLElement {
+  const { entry, expanded, onToggle, renderCards } = options;
+  const group = document.createElement('section');
+  group.className = 'zj-company-group';
+  if (expanded) group.classList.add('is-expanded');
+  if (entry.allEnded) group.classList.add('is-ended');
+  group.dataset.companyKey = entry.key;
+  group.setAttribute('aria-label', `${entry.company}（${entry.jobs.length} 个岗位）`);
+
+  const header = document.createElement('button');
+  header.type = 'button';
+  header.className = 'zj-company-group-header';
+  header.dataset.action = 'toggle-company-group';
+  header.dataset.companyKey = entry.key;
+  header.dataset.focusKey = `company-group:${entry.key}`;
+  header.setAttribute('aria-expanded', String(expanded));
+  header.addEventListener('click', () => {
+    onToggle?.(entry.key);
+  });
+
+  const mark = createCompanyMark(entry.company);
+
+  const main = document.createElement('div');
+  main.className = 'zj-company-group-main';
+
+  const titleRow = document.createElement('div');
+  titleRow.className = 'zj-company-group-title';
+
+  const name = document.createElement('span');
+  name.className = 'zj-company-group-name';
+  name.textContent = entry.company;
+  titleRow.append(name);
+
+  if (entry.hasStarred) {
+    const star = document.createElement('span');
+    star.className = 'zj-company-group-star';
+    star.title = '含星标岗位';
+    const sr = document.createElement('span');
+    sr.className = 'zj-sr-only';
+    sr.textContent = '含星标岗位';
+    star.append(createIcon('star'), sr);
+    titleRow.append(star);
+  }
+
+  const count = document.createElement('span');
+  count.className = 'zj-company-group-count';
+  count.textContent = `${entry.jobs.length} 个岗位`;
+  titleRow.append(count);
+
+  const summaryParts: string[] = [];
+  if (entry.activeCount > 0) summaryParts.push(`${entry.activeCount} 跟进中`);
+  if (entry.endedCount > 0) summaryParts.push(`${entry.endedCount} 已结束`);
+  const summary = document.createElement('div');
+  summary.className = 'zj-company-group-summary';
+  summary.textContent = summaryParts.join(' · ');
+
+  main.append(titleRow, summary);
+
+  const chevron = document.createElement('span');
+  chevron.className = 'zj-company-group-chevron';
+  chevron.setAttribute('aria-hidden', 'true');
+  chevron.append(createIcon(expanded ? 'chevron-up' : 'chevron-down'));
+
+  header.append(mark, main, chevron);
+  group.append(header);
+
+  if (expanded) {
+    const body = document.createElement('div');
+    body.className = 'zj-company-group-body';
+    body.append(...renderCards());
+    group.append(body);
+  }
+
+  return group;
 }

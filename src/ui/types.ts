@@ -171,6 +171,19 @@ export interface AgendaItem {
   sortKey: number;
 }
 
+export type CompanyBoardEntry =
+  | { kind: 'single'; job: JobCardData }
+  | {
+      kind: 'group';
+      key: string;
+      company: string;
+      jobs: JobCardData[];
+      activeCount: number;
+      endedCount: number;
+      hasStarred: boolean;
+      allEnded: boolean;
+    };
+
 export interface EmptyStateOptions {
   title?: string;
   description?: string;

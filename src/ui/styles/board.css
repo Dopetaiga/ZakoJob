@@ -837,7 +837,8 @@
 }
 
 @media (pointer: coarse) {
-  .zj-desktop-card button {
+  .zj-desktop-card button,
+  .zj-group-toggle-btn {
     min-height: var(--zj-touch-target);
   }
   .zj-desktop-card .zj-star-btn,
@@ -1733,6 +1734,17 @@ body:has(.zj-app-shell) {
   margin-bottom: 12px;
 }
 
+.zj-board-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .zj-category-bar {
   display: flex;
   align-items: center;
@@ -1741,6 +1753,193 @@ body:has(.zj-app-shell) {
   margin-bottom: 12px;
   min-width: 0;
   max-width: 100%;
+}
+
+.zj-board-controls .zj-category-bar {
+  margin-bottom: 0;
+  flex: 1 1 auto;
+}
+
+.zj-group-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--zj-line);
+  border-radius: var(--zj-radius-control);
+  background: var(--zj-panel);
+  color: var(--zj-muted);
+  font-size: 13px;
+  font-weight: var(--zj-font-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.zj-group-toggle-btn:hover:not(.is-active) {
+  background: var(--zj-soft);
+  border-color: var(--zj-track);
+  color: var(--zj-text);
+}
+
+.zj-group-toggle-btn.is-active {
+  background: var(--zj-accent-bg);
+  border-color: color-mix(in srgb, var(--zj-accent) 34%, var(--zj-line));
+  color: var(--zj-accent);
+  font-weight: var(--zj-font-semibold);
+}
+
+/* ---------- 按公司分组折叠块（桌面与手机共用语义） ---------- */
+
+.zj-company-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--zj-row-gap);
+  min-width: 0;
+}
+
+.zj-company-group-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 68px;
+  padding: 14px clamp(12px, 2cqi, 22px);
+  background: var(--zj-panel);
+  border: 1px solid var(--zj-row-line);
+  border-radius: var(--zj-row-radius);
+  text-align: left;
+  color: var(--zj-text);
+}
+
+.zj-company-group-header:active:not(:disabled) {
+  transform: none;
+}
+
+.zj-company-group-header:hover {
+  border-color: var(--zj-past-dot);
+  background: var(--zj-panel);
+}
+
+.zj-company-group.is-expanded .zj-company-group-header {
+  border-color: var(--zj-past-dot);
+  box-shadow: inset 3px 0 0 var(--zj-accent-mark);
+}
+
+.zj-company-group.is-expanded.is-ended .zj-company-group-header {
+  box-shadow: inset 3px 0 0 var(--zj-past-dot);
+}
+
+.zj-company-group-header .zj-company-mark {
+  margin-top: 0;
+}
+
+.zj-company-group-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.zj-company-group-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.zj-company-group-name {
+  font-size: var(--zj-company-size-desktop);
+  font-weight: var(--zj-font-emphasis);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.zj-company-group-star {
+  display: inline-flex;
+  align-items: center;
+  color: var(--zj-star);
+  flex-shrink: 0;
+}
+
+.zj-company-group-star .zj-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.zj-company-group-star .zj-icon path {
+  fill: currentColor;
+}
+
+.zj-company-group-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--zj-radius-badge);
+  background: var(--zj-soft);
+  color: var(--zj-muted);
+  font-size: var(--zj-secondary-size);
+  font-weight: var(--zj-font-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.zj-company-group-summary {
+  font-size: var(--zj-secondary-size);
+  color: var(--zj-muted);
+  overflow-wrap: anywhere;
+}
+
+.zj-company-group-chevron {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--zj-muted);
+  flex-shrink: 0;
+}
+
+.zj-company-group-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--zj-row-gap);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+/* 桌面展开时保持子卡与 .zj-list-columns 零水平缩进，仅用内阴影提示分组归属。 */
+.zj-desktop-list .zj-company-group-body > .zj-desktop-card {
+  box-shadow: inset 3px 0 0 var(--zj-accent-mark);
+}
+
+.zj-desktop-list .zj-company-group.is-ended .zj-company-group-body > .zj-desktop-card {
+  box-shadow: inset 3px 0 0 var(--zj-past-dot);
+}
+
+.zj-mobile-board .zj-company-group-header {
+  min-height: var(--zj-touch-target);
+  padding-block: 13px;
+  padding-inline: 0;
+  gap: 10px;
+  border-inline: 0;
+  border-radius: 0;
+}
+
+.zj-mobile-board .zj-company-group-name {
+  font-size: var(--zj-company-size-mobile);
+}
+
+.zj-mobile-board .zj-company-group-body > .zj-mobile-card {
+  box-shadow: inset 3px 0 0 var(--zj-accent-mark);
+}
+
+.zj-mobile-board .zj-company-group.is-ended .zj-company-group-body > .zj-mobile-card {
+  box-shadow: inset 3px 0 0 var(--zj-past-dot);
 }
 
 .zj-category-chip {
@@ -2187,8 +2386,26 @@ body:has(.zj-app-shell) {
   .zj-jobs-section .zj-section-heading {
     margin-bottom: 16px;
   }
+  .zj-jobs-section .zj-section-heading:has(+ .zj-board-controls),
   .zj-jobs-section .zj-section-heading:has(+ .zj-category-bar) {
     margin-bottom: 10px;
+  }
+  .zj-board-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .zj-board-controls .zj-category-bar {
+    width: 100%;
+    margin-bottom: 0;
+  }
+  .zj-group-toggle-btn {
+    align-self: flex-start;
+    margin-left: 0;
+    min-height: var(--zj-touch-target);
+    padding: 6px 14px;
+    border-radius: var(--zj-radius-control-mobile);
   }
   .zj-category-bar {
     flex-wrap: nowrap;
@@ -2211,6 +2428,11 @@ body:has(.zj-app-shell) {
   }
   /* 分隔带贯穿手机屏幕，时间线仍按原内容宽度计算。 */
   .zj-jobs-section .zj-mobile-card {
+    margin-inline: calc(-1 * var(--page-gutter));
+    padding-inline: var(--page-gutter);
+  }
+  .zj-jobs-section .zj-company-group-header {
+    width: calc(100% + 2 * var(--page-gutter));
     margin-inline: calc(-1 * var(--page-gutter));
     padding-inline: var(--page-gutter);
   }

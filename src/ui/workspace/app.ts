@@ -34,6 +34,7 @@ import {
   formatStepInlineText,
   getJobCategory,
   getJobDisplayName,
+  normalizeCompanyGroupKey,
   resolveEffectiveLayout,
 } from '../format.ts';
 import {
@@ -98,6 +99,38 @@ export interface JobBoardAppHandle {
   destroy: () => void;
 }
 
+const GROUP_BY_COMPANY_STORAGE_KEY = 'zakojob.ui.groupByCompany';
+
+function getSafeLocalStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof localStorage !== 'undefined') {
+      return localStorage;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function readGroupByCompanyPreference(): boolean {
+  try {
+    return getSafeLocalStorage()?.getItem(GROUP_BY_COMPANY_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeGroupByCompanyPreference(enabled: boolean): void {
+  try {
+    getSafeLocalStorage()?.setItem(GROUP_BY_COMPANY_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage quota/security errors in restricted environments.
+  }
+}
+
 function downloadJsonFile(filename: string, content: string): void {
   const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -129,6 +162,18 @@ export function createJobBoardApp(
   const locateTimerRef: LocateTimerRef = { timer: null };
   let pendingLocateTarget: { jobId: string; stepId: string } | null = null;
   let activeCategoryFilter: JobCategoryFilter = 'all';
+  let groupByCompany = readGroupByCompanyPreference();
+  const expandedCompanyKeys = new Set<string>();
+
+  const ensureCompanyGroupExpandedForJob = (
+    job: JobCardData | undefined,
+  ): boolean => {
+    if (!groupByCompany || !job) return false;
+    const key = normalizeCompanyGroupKey(job.company);
+    if (!key || expandedCompanyKeys.has(key)) return false;
+    expandedCompanyKeys.add(key);
+    return true;
+  };
 
   const mediaQuery =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -228,8 +273,14 @@ export function createJobBoardApp(
       jobs = exists
         ? jobs.map((j) => (j.id === updatedCard.id ? updatedCard : j))
         : [updatedCard, ...jobs];
-      if (!exists && activeCategoryFilter !== 'all' && getJobCategory(updatedCard) !== activeCategoryFilter) {
-        activeCategoryFilter = 'all';
+      if (!exists) {
+        if (
+          activeCategoryFilter !== 'all' &&
+          getJobCategory(updatedCard) !== activeCategoryFilter
+        ) {
+          activeCategoryFilter = 'all';
+        }
+        ensureCompanyGroupExpandedForJob(updatedCard);
       }
       feedbackBanner.setState({
         tone: 'saved',
@@ -724,14 +775,33 @@ export function createJobBoardApp(
     }
   };
 
+  const selectAgendaJob = (jobId: string): void => {
+    const targetJob = jobs.find((j) => j.id === jobId);
+    const filteredOut =
+      activeCategoryFilter !== 'all' &&
+      (!targetJob || getJobCategory(targetJob) !== activeCategoryFilter);
+    const expandedGroup = ensureCompanyGroupExpandedForJob(targetJob);
+    if (filteredOut || expandedGroup) {
+      if (filteredOut) {
+        activeCategoryFilter = 'all';
+      }
+      renderModules();
+    }
+    const card = modulesContainer.querySelector<HTMLElement>(
+      `[data-job-id="${CSS.escape(jobId)}"]`,
+    );
+    card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const handleScheduleSelect = (jobId: string, stepId: string): void => {
     const device = getActiveDevice();
     const targetJob = jobs.find((j) => j.id === jobId);
     const filteredOut =
       activeCategoryFilter !== 'all' &&
       (!targetJob || getJobCategory(targetJob) !== activeCategoryFilter);
+    const expandedGroup = ensureCompanyGroupExpandedForJob(targetJob);
     const needsSwitch = navState.activePage !== 'board';
-    if (needsSwitch || filteredOut) {
+    if (needsSwitch || filteredOut || expandedGroup) {
       if (filteredOut) {
         activeCategoryFilter = 'all';
       }
@@ -765,20 +835,7 @@ export function createJobBoardApp(
 
   const agendaSection = createAgendaSection({
     jobs,
-    onSelectJob(jobId) {
-      const targetJob = jobs.find((j) => j.id === jobId);
-      if (
-        activeCategoryFilter !== 'all' &&
-        (!targetJob || getJobCategory(targetJob) !== activeCategoryFilter)
-      ) {
-        activeCategoryFilter = 'all';
-        renderModules();
-      }
-      const card = modulesContainer.querySelector<HTMLElement>(
-        `[data-job-id="${CSS.escape(jobId)}"]`,
-      );
-      card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    },
+    onSelectJob: selectAgendaJob,
   });
 
   const desktopBoard = createDesktopJobBoard({ jobs, callbacks });
@@ -820,20 +877,7 @@ export function createJobBoardApp(
       if (moduleId === 'schedule') {
         agendaSection.update({
           jobs,
-          onSelectJob(jobId) {
-            const targetJob = jobs.find((j) => j.id === jobId);
-            if (
-              activeCategoryFilter !== 'all' &&
-              (!targetJob || getJobCategory(targetJob) !== activeCategoryFilter)
-            ) {
-              activeCategoryFilter = 'all';
-              renderModules();
-            }
-            const card = modulesContainer.querySelector<HTMLElement>(
-              `[data-job-id="${CSS.escape(jobId)}"]`,
-            );
-            card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          },
+          onSelectJob: selectAgendaJob,
         });
         modulesContainer.append(agendaSection.element);
       } else if (moduleId === 'jobs') {
@@ -868,6 +912,9 @@ export function createJobBoardApp(
         jobsSection.append(head);
 
         if (jobs.length > 0) {
+          const boardControls = document.createElement('div');
+          boardControls.className = 'zj-board-controls';
+
           const categoryBar = document.createElement('div');
           categoryBar.className = 'zj-category-bar';
           categoryBar.setAttribute('role', 'group');
@@ -901,10 +948,32 @@ export function createJobBoardApp(
             categoryBar.append(btn);
           }
 
-          jobsSection.append(categoryBar);
+          const groupToggleBtn = document.createElement('button');
+          groupToggleBtn.type = 'button';
+          groupToggleBtn.className = `zj-group-toggle-btn${groupByCompany ? ' is-active' : ''}`;
+          groupToggleBtn.dataset.action = 'toggle-group-by-company';
+          groupToggleBtn.dataset.focusKey = 'toggle-group-by-company';
+          groupToggleBtn.setAttribute('aria-pressed', String(groupByCompany));
+          groupToggleBtn.textContent = '按公司分组';
+          groupToggleBtn.addEventListener('click', () => {
+            groupByCompany = !groupByCompany;
+            writeGroupByCompanyPreference(groupByCompany);
+            renderModules();
+          });
+
+          boardControls.append(categoryBar, groupToggleBtn);
+          jobsSection.append(boardControls);
         }
 
         const filteredJobs = filterJobsByCategory(jobs, activeCategoryFilter);
+        const onToggleCompanyGroup = (companyKey: string): void => {
+          if (expandedCompanyKeys.has(companyKey)) {
+            expandedCompanyKeys.delete(companyKey);
+          } else {
+            expandedCompanyKeys.add(companyKey);
+          }
+          renderModules();
+        };
 
         if (jobs.length > 0 && filteredJobs.length === 0) {
           const emptyCategory = document.createElement('div');
@@ -931,6 +1000,9 @@ export function createJobBoardApp(
             jobs: filteredJobs,
             callbacks,
             locateTarget: pendingLocateTarget,
+            groupByCompany,
+            expandedCompanyKeys,
+            onToggleCompanyGroup,
           });
           jobsSection.append(mobileBoard.element);
         } else {
@@ -938,6 +1010,9 @@ export function createJobBoardApp(
             jobs: filteredJobs,
             callbacks,
             locateTarget: pendingLocateTarget,
+            groupByCompany,
+            expandedCompanyKeys,
+            onToggleCompanyGroup,
           });
           jobsSection.append(desktopBoard.element);
         }

@@ -4,10 +4,13 @@ import {
 } from './job-timeline.ts';
 import {
   captureCardFocus,
+  captureFocusKey,
   handleFocusTrapTab,
   restoreCardFocus,
+  restoreFocusKey,
 } from '../focus.ts';
 import {
+  buildCompanyBoardEntries,
   formatStepInlineText,
   formatStepTitle,
   getJobDisplayName,
@@ -27,7 +30,7 @@ import type {
   MobileHistoryMode,
   MobileMenuContainer,
 } from '../types';
-import { createJobIdentity } from './job-identity.ts';
+import { createCompanyGroupElement, createJobIdentity } from './job-identity.ts';
 import { createEmptyBoardState } from './empty-state';
 import {
   createCardActionsGroup,
@@ -41,6 +44,9 @@ export interface MobileJobBoardOptions {
   callbacks?: JobBoardCallbacks;
   menuContainer?: MobileMenuContainer;
   locateTarget?: { jobId: string; stepId: string } | null;
+  groupByCompany?: boolean;
+  expandedCompanyKeys?: ReadonlySet<string>;
+  onToggleCompanyGroup?: (companyKey: string) => void;
   emptyTitle?: string;
   emptyDescription?: string;
 }
@@ -125,6 +131,7 @@ export function createMobileJobBoard(
 
   let currentOptions: MobileJobBoardOptions = { ...initialOptions };
   const expandedIds = new Set<string>();
+  const localExpandedCompanyKeys = new Set<string>();
   const swipeIndexByJobId = new Map<string, number>();
   const knownStepCountByJobId = new Map<string, number>();
   const timelineScrollStates = new Map<string, TimelineScrollState>();
@@ -499,8 +506,25 @@ export function createMobileJobBoard(
     return card;
   };
 
+  const isCompanyExpanded = (companyKey: string): boolean =>
+    (currentOptions.expandedCompanyKeys ?? localExpandedCompanyKeys).has(companyKey);
+
+  const toggleCompanyGroup = (companyKey: string): void => {
+    if (currentOptions.onToggleCompanyGroup) {
+      currentOptions.onToggleCompanyGroup(companyKey);
+      return;
+    }
+    if (localExpandedCompanyKeys.has(companyKey)) {
+      localExpandedCompanyKeys.delete(companyKey);
+    } else {
+      localExpandedCompanyKeys.add(companyKey);
+    }
+    render();
+  };
+
   const render = (): void => {
     const focusSnap = pendingFocusMenu ? null : captureCardFocus(root);
+    const focusKey = pendingFocusMenu ? null : captureFocusKey(root);
     resizeObserver?.disconnect();
     clearTimelineCleanups();
     closeSheet();
@@ -509,7 +533,20 @@ export function createMobileJobBoard(
     const jobs = currentOptions.jobs ?? [];
     syncSwipeDefaults(jobs);
 
-    if (openMenuJobId && !jobs.some((j) => j.id === openMenuJobId)) {
+    const visibleJobIds = new Set<string>();
+    if (currentOptions.groupByCompany) {
+      for (const entry of buildCompanyBoardEntries(jobs)) {
+        if (entry.kind === 'single') {
+          visibleJobIds.add(entry.job.id);
+        } else if (isCompanyExpanded(entry.key)) {
+          for (const j of entry.jobs) visibleJobIds.add(j.id);
+        }
+      }
+    } else {
+      for (const j of jobs) visibleJobIds.add(j.id);
+    }
+
+    if (openMenuJobId && !visibleJobIds.has(openMenuJobId)) {
       openMenuJobId = null;
       openMenuKind = null;
       pendingFocusMenu = false;
@@ -530,8 +567,25 @@ export function createMobileJobBoard(
     const list = document.createElement('div');
     list.className = 'zj-mobile-list';
 
-    for (const job of sorted) {
-      list.append(renderCard(job));
+    if (currentOptions.groupByCompany) {
+      for (const entry of buildCompanyBoardEntries(jobs)) {
+        if (entry.kind === 'single') {
+          list.append(renderCard(entry.job));
+        } else {
+          list.append(
+            createCompanyGroupElement({
+              entry,
+              expanded: isCompanyExpanded(entry.key),
+              onToggle: toggleCompanyGroup,
+              renderCards: () => entry.jobs.map(renderCard),
+            }),
+          );
+        }
+      }
+    } else {
+      for (const job of sorted) {
+        list.append(renderCard(job));
+      }
     }
     root.append(list);
 
@@ -584,6 +638,7 @@ export function createMobileJobBoard(
       focusTarget?.focus({ preventScroll: true });
     } else if (!openedMenuEl) {
       restoreCardFocus(root, focusSnap);
+      restoreFocusKey(root, focusKey);
     }
 
     // Initialize swipe tracks to latest (or preserved viewing index)

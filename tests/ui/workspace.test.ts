@@ -50,6 +50,7 @@ import {
 import { createStepFormDialog } from '../../src/ui/components/step-form-dialog.ts';
 import { createDesignBaselineJobs } from '../../src/ui/demo/sample-jobs.ts';
 import {
+  buildCompanyBoardEntries,
   buildDeadlineFromInputs,
   countJobsByCategory,
   deriveUpcomingAgenda,
@@ -61,6 +62,7 @@ import {
   getContextualJobActions,
   getJobCategory,
   getLatestStep,
+  normalizeCompanyGroupKey,
   resolveEffectiveLayout,
   sanitizeHttpUrl,
   sortJobsByStar,
@@ -2033,5 +2035,322 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     );
     appEmpty.destroy();
     app.destroy();
+  });
+
+  it('normalizeCompanyGroupKey 与 buildCompanyBoardEntries 按公司归组、单岗位直出且稳定排序', () => {
+    assert.equal(normalizeCompanyGroupKey('  Acme Corp  '), 'acme corp');
+    assert.equal(normalizeCompanyGroupKey('   '), '');
+
+    const makeJob = (overrides: Partial<JobCardData> & { id: string }): JobCardData => ({
+      version: 1,
+      company: '',
+      position: '工程师',
+      starred: false,
+      result: null,
+      steps: [],
+      ...overrides,
+    });
+
+    const input: JobCardData[] = [
+      makeJob({ id: 'ended-grp-1', company: '已结束集团', result: 'rejected' }),
+      makeJob({ id: 'link-1', company: '', position: '', url: 'https://example.com/1' }),
+      makeJob({ id: 'link-2', company: '   ', position: '', url: 'https://example.com/2' }),
+      makeJob({ id: 'single-active', company: '星河智能', starred: false }),
+      makeJob({ id: 'acme-1', company: '  Acme  ', starred: false }),
+      makeJob({ id: 'ended-grp-2', company: '已结束集团', result: 'declined' }),
+      makeJob({ id: 'acme-2', company: 'acme', starred: true }),
+      makeJob({ id: 'qinghe-1', company: '青禾科技', starred: false }),
+      makeJob({ id: 'qinghe-2', company: '青禾科技', result: 'rejected' }),
+    ];
+
+    const entries = buildCompanyBoardEntries(input);
+    assert.deepEqual(
+      entries.map((e) => (e.kind === 'group' ? `group:${e.key}` : `single:${e.job.id}`)),
+      [
+        'group:acme',
+        'single:link-1',
+        'single:link-2',
+        'single:single-active',
+        'group:青禾科技',
+        'group:已结束集团',
+      ],
+    );
+
+    const acmeGroup = entries[0]!;
+    assert.equal(acmeGroup.kind, 'group');
+    if (acmeGroup.kind === 'group') {
+      assert.equal(acmeGroup.company, 'acme');
+      assert.equal(acmeGroup.activeCount, 2);
+      assert.equal(acmeGroup.endedCount, 0);
+      assert.equal(acmeGroup.hasStarred, true);
+      assert.equal(acmeGroup.allEnded, false);
+      assert.deepEqual(
+        acmeGroup.jobs.map((j) => j.id),
+        ['acme-2', 'acme-1'],
+        '组内岗位应先星标优先、再按原新投递顺序排列',
+      );
+    }
+
+    const qingheGroup = entries[4]!;
+    assert.equal(qingheGroup.kind, 'group');
+    if (qingheGroup.kind === 'group') {
+      assert.equal(qingheGroup.activeCount, 1);
+      assert.equal(qingheGroup.endedCount, 1);
+      assert.equal(qingheGroup.allEnded, false);
+      assert.deepEqual(
+        qingheGroup.jobs.map((j) => j.id),
+        ['qinghe-1', 'qinghe-2'],
+      );
+    }
+
+    const endedGroup = entries[5]!;
+    assert.equal(endedGroup.kind, 'group');
+    if (endedGroup.kind === 'group') {
+      assert.equal(endedGroup.activeCount, 0);
+      assert.equal(endedGroup.endedCount, 2);
+      assert.equal(endedGroup.allEnded, true);
+    }
+  });
+
+  it('按公司分组开关默认关闭、本地持久化、多岗位默认折叠、日程定位与新建自动展开及双端焦点保持', async () => {
+    installDomGlobals();
+    const storeMap = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => storeMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storeMap.set(k, v);
+      },
+      removeItem: (k: string) => {
+        storeMap.delete(k);
+      },
+      clear: () => {
+        storeMap.clear();
+      },
+      key: (i: number) => [...storeMap.keys()][i] ?? null,
+      get length() {
+        return storeMap.size;
+      },
+    } as Storage;
+
+    const win = (globalThis as unknown as { window: Record<string, unknown> }).window;
+    win.localStorage = mockStorage;
+    (globalThis as { localStorage?: Storage }).localStorage = mockStorage;
+
+    try {
+      const mem = createMemoryDomainStore();
+      await mem.store.submitJobCommand({
+        kind: 'create-job',
+        jobId: 'grp-link',
+        input: { postingUrl: 'https://jobs.example.com/link-only' },
+      });
+      await mem.store.submitJobCommand({
+        kind: 'create-job',
+        jobId: 'grp-single',
+        input: { company: '星河智能', position: '后端' },
+      });
+      await mem.store.submitJobCommand({
+        kind: 'create-job',
+        jobId: 'grp-ended-1',
+        input: { company: '栖原软件', position: '平台开发' },
+      });
+      await mem.store.submitJobCommand({
+        kind: 'record-outcome',
+        jobId: 'grp-ended-1',
+        expectedVersion: 1,
+        status: 'closedByEmployer',
+      });
+      await mem.store.submitJobCommand({
+        kind: 'create-job',
+        jobId: 'grp-ended-2',
+        input: { company: '栖原软件', position: '基础设施' },
+      });
+      await mem.store.submitJobCommand({
+        kind: 'record-outcome',
+        jobId: 'grp-ended-2',
+        expectedVersion: 1,
+        status: 'declinedByUser',
+      });
+      await mem.store.submitJobCommand({
+        kind: 'create-job',
+        jobId: 'grp-qh-1',
+        input: { company: '青禾科技', position: '前端实习生' },
+      });
+      await mem.store.submitJobCommand({
+        kind: 'log-step',
+        jobId: 'grp-qh-1',
+        expectedVersion: 1,
+        nodeId: 'grp-qh-1-s1',
+        step: {
+          kind: 'interview',
+          round: '二面',
+          scheduledAt: { precision: 'datetime', date: '2026-11-27', time: '15:00' },
+        },
+      });
+      await mem.store.submitJobCommand({
+        kind: 'create-job',
+        jobId: 'grp-qh-2',
+        input: { company: '青禾科技', position: '后端实习生' },
+      });
+      await mem.store.submitJobCommand({
+        kind: 'set-star',
+        jobId: 'grp-qh-2',
+        expectedVersion: 1,
+        starred: true,
+      });
+
+      const container = new MockElement('div') as unknown as HTMLElement;
+      const app = createJobBoardApp({
+        container,
+        store: mem.store,
+        forceDevice: 'desktop',
+        scheduleToday: new Date(2026, 10, 27, 12, 0, 0),
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const root = container as unknown as MockElement;
+
+      // 1. 默认关闭
+      const toggleBtn = root.querySelector('[data-action="toggle-group-by-company"]')!;
+      assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
+      assert.equal(root.querySelectorAll('.zj-company-group').length, 0);
+      assert.equal(root.querySelectorAll('.zj-desktop-card').length, 6);
+
+      // 2. 点击开启后持久化并保留焦点，多岗位公司默认折叠
+      toggleBtn.focus();
+      toggleBtn.click();
+      assert.equal(storeMap.get('zakojob.ui.groupByCompany'), '1');
+      assert.equal(
+        root.querySelector('[data-action="toggle-group-by-company"]')!.getAttribute('aria-pressed'),
+        'true',
+      );
+      assert.equal(
+        (document as unknown as { activeElement: MockElement }).activeElement.dataset.focusKey,
+        'toggle-group-by-company',
+      );
+
+      // 3. 重新挂载实例读取本地偏好并默认折叠
+      app.destroy();
+      const container2 = new MockElement('div') as unknown as HTMLElement;
+      const app2 = createJobBoardApp({
+        container: container2,
+        store: mem.store,
+        forceDevice: 'desktop',
+        scheduleToday: new Date(2026, 10, 27, 12, 0, 0),
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const root2 = container2 as unknown as MockElement;
+
+      assert.equal(
+        root2.querySelector('[data-action="toggle-group-by-company"]')!.getAttribute('aria-pressed'),
+        'true',
+      );
+
+      const listChildren = root2.querySelector('.zj-desktop-list')!.children;
+      assert.deepEqual(
+        listChildren.map((el) =>
+          el.classList.contains('zj-company-group')
+            ? `group:${el.dataset.companyKey}`
+            : `card:${el.dataset.jobId}`,
+        ),
+        ['group:青禾科技', 'card:grp-single', 'card:grp-link', 'group:栖原软件'],
+        '活跃星标组青禾科技在前，单岗位与仅链接直出，全组已结束栖原软件沉底',
+      );
+
+      const qhGroup = root2.querySelector('.zj-company-group[data-company-key="青禾科技"]')!;
+      const qhHeader = qhGroup.querySelector('.zj-company-group-header')!;
+      assert.equal(qhHeader.getAttribute('aria-expanded'), 'false');
+      assert.ok(qhGroup.querySelector('.zj-company-mark'));
+      assert.ok(qhGroup.querySelector('.zj-company-group-star'));
+      assert.ok(qhHeader.textContent.includes('2 个岗位'));
+      assert.ok(qhHeader.textContent.includes('2 跟进中'));
+      assert.equal(qhGroup.querySelector('.zj-company-group-body'), null);
+
+      const endedGroupEl = root2.querySelector('.zj-company-group[data-company-key="栖原软件"]')!;
+      assert.ok(endedGroupEl.classList.contains('is-ended'));
+      assert.ok(endedGroupEl.querySelector('.zj-company-group-header')!.textContent.includes('2 已结束'));
+
+      // 4. 点击展开/收起且保留键盘焦点
+      qhHeader.focus();
+      qhHeader.click();
+      assert.equal(
+        root2.querySelector('[data-company-key="青禾科技"] .zj-company-group-header')!.getAttribute('aria-expanded'),
+        'true',
+      );
+      assert.equal(
+        root2.querySelectorAll('[data-company-key="青禾科技"] .zj-desktop-card').length,
+        2,
+      );
+      assert.equal(
+        (document as unknown as { activeElement: MockElement }).activeElement.dataset.focusKey,
+        'company-group:青禾科技',
+      );
+
+      root2.querySelector('[data-company-key="青禾科技"] .zj-company-group-header')!.click();
+      assert.equal(
+        root2.querySelector('[data-company-key="青禾科技"] .zj-company-group-header')!.getAttribute('aria-expanded'),
+        'false',
+      );
+
+      // 5. 从月历定位折叠公司内的岗位时自动展开并高亮
+      const calEventBtn = root2.querySelector(
+        '.zj-workspace-calendar [data-action="locate-schedule-event"][data-job-id="grp-qh-1"]',
+      )!;
+      calEventBtn.click();
+      assert.equal(
+        root2.querySelector('[data-company-key="青禾科技"] .zj-company-group-header')!.getAttribute('aria-expanded'),
+        'true',
+      );
+      assert.equal(root2.querySelector('[data-job-id="grp-qh-1"]')?.dataset.located, 'true');
+
+      // 6. 新建岗位归入已折叠公司（栖原软件）时自动展开
+      assert.equal(
+        root2.querySelector('[data-company-key="栖原软件"] .zj-company-group-header')!.getAttribute('aria-expanded'),
+        'false',
+      );
+      root2.querySelector('.zj-jobs-section [data-action="add-job"]')!.click();
+      const jobForm = root2.querySelector('dialog form')!;
+      jobForm.querySelector<MockElement>('[name="company"]')!.value = '栖原软件';
+      jobForm.querySelector<MockElement>('[name="position"]')!.value = '新投递岗位';
+      jobForm.dispatch('submit');
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(
+        root2.querySelector('[data-company-key="栖原软件"] .zj-company-group-header')!.getAttribute('aria-expanded'),
+        'true',
+      );
+      assert.equal(
+        root2.querySelectorAll('[data-company-key="栖原软件"] .zj-desktop-card').length,
+        3,
+      );
+      app2.destroy();
+
+      // 7. 手机端按公司分组与折叠切换焦点保持
+      const mobileContainer = new MockElement('div') as unknown as HTMLElement;
+      const mobileApp = createJobBoardApp({
+        container: mobileContainer,
+        store: mem.store,
+        forceDevice: 'mobile',
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const mobileRoot = mobileContainer as unknown as MockElement;
+      const mHeader = mobileRoot.querySelector(
+        '[data-company-key="青禾科技"] .zj-company-group-header',
+      )!;
+      assert.equal(mHeader.getAttribute('aria-expanded'), 'false');
+      mHeader.focus();
+      mHeader.click();
+      assert.equal(
+        mobileRoot
+          .querySelector('[data-company-key="青禾科技"] .zj-company-group-header')!
+          .getAttribute('aria-expanded'),
+        'true',
+      );
+      assert.equal(
+        (document as unknown as { activeElement: MockElement }).activeElement.dataset.focusKey,
+        'company-group:青禾科技',
+      );
+      mobileApp.destroy();
+    } finally {
+      delete win.localStorage;
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    }
   });
 });

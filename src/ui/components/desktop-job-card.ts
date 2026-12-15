@@ -4,14 +4,17 @@ import {
 } from './job-timeline.ts';
 import {
   captureCardFocus,
+  captureFocusKey,
   restoreCardFocus,
+  restoreFocusKey,
 } from '../focus.ts';
 import {
+  buildCompanyBoardEntries,
   getJobDisplayName,
   sortJobsByStar,
 } from '../format.ts';
 import type { BoardHandle, JobBoardCallbacks, JobCardData } from '../types';
-import { createJobIdentity } from './job-identity.ts';
+import { createCompanyGroupElement, createJobIdentity } from './job-identity.ts';
 import { createEmptyBoardState } from './empty-state';
 import {
   createCardActionsGroup,
@@ -89,6 +92,9 @@ export interface DesktopJobBoardOptions {
   jobs?: readonly JobCardData[];
   callbacks?: JobBoardCallbacks;
   locateTarget?: { jobId: string; stepId: string } | null;
+  groupByCompany?: boolean;
+  expandedCompanyKeys?: ReadonlySet<string>;
+  onToggleCompanyGroup?: (companyKey: string) => void;
   emptyTitle?: string;
   emptyDescription?: string;
 }
@@ -111,6 +117,7 @@ export function createDesktopJobBoard(
   let activeTriggerEl: HTMLButtonElement | null = null;
   const timelineScrollStates = new Map<string, TimelineScrollState>();
   const timelineCleanups: Array<() => void> = [];
+  const localExpandedCompanyKeys = new Set<string>();
 
   const clearTimelineCleanups = (): void => {
     while (timelineCleanups.length > 0) {
@@ -202,8 +209,25 @@ export function createDesktopJobBoard(
     menu.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
   };
 
+  const isCompanyExpanded = (companyKey: string): boolean =>
+    (currentOptions.expandedCompanyKeys ?? localExpandedCompanyKeys).has(companyKey);
+
+  const toggleCompanyGroup = (companyKey: string): void => {
+    if (currentOptions.onToggleCompanyGroup) {
+      currentOptions.onToggleCompanyGroup(companyKey);
+      return;
+    }
+    if (localExpandedCompanyKeys.has(companyKey)) {
+      localExpandedCompanyKeys.delete(companyKey);
+    } else {
+      localExpandedCompanyKeys.add(companyKey);
+    }
+    render();
+  };
+
   const render = (): void => {
     const focusSnap = captureCardFocus(root);
+    const focusKey = captureFocusKey(root);
     closeMenu(false);
     clearTimelineCleanups();
     root.innerHTML = '';
@@ -234,9 +258,8 @@ export function createDesktopJobBoard(
     list.className = 'zj-desktop-list';
 
     const locateTarget = currentOptions.locateTarget;
-    const sorted = sortJobsByStar(jobs);
-    for (const job of sorted) {
-      const card = createDesktopJobCard({
+    const renderCard = (job: JobCardData): HTMLElement =>
+      createDesktopJobCard({
         job,
         callbacks: currentOptions.callbacks,
         activeMenuJobId: openMenuJobId,
@@ -248,11 +271,31 @@ export function createDesktopJobBoard(
         initialLocateStepId:
           locateTarget && locateTarget.jobId === job.id ? locateTarget.stepId : null,
       });
-      list.append(card);
+
+    if (currentOptions.groupByCompany) {
+      for (const entry of buildCompanyBoardEntries(jobs)) {
+        if (entry.kind === 'single') {
+          list.append(renderCard(entry.job));
+        } else {
+          list.append(
+            createCompanyGroupElement({
+              entry,
+              expanded: isCompanyExpanded(entry.key),
+              onToggle: toggleCompanyGroup,
+              renderCards: () => entry.jobs.map(renderCard),
+            }),
+          );
+        }
+      }
+    } else {
+      for (const job of sortJobsByStar(jobs)) {
+        list.append(renderCard(job));
+      }
     }
 
     root.append(list);
     restoreCardFocus(root, focusSnap);
+    restoreFocusKey(root, focusKey);
   };
 
   const onDocumentClick = (event: MouseEvent): void => {

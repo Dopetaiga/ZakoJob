@@ -9,6 +9,7 @@ import { validateDeadline, type Deadline } from '../domain/index.ts';
 import type {
   AgendaItem,
   ApplicationResult,
+  CompanyBoardEntry,
   ContextualQuickAction,
   JobCardData,
   JobCategoryFilter,
@@ -53,6 +54,91 @@ export function sortJobsByStar(jobs: readonly JobCardData[]): JobCardData[] {
       activeNormal.push(job);
     }
   }
+  return [...activeStarred, ...activeNormal, ...endedStarred, ...endedNormal];
+}
+
+/**
+ * Normalizes a company name for grouping (trimmed, case-insensitive).
+ */
+export function normalizeCompanyGroupKey(company: string): string {
+  return company.trim().toLocaleLowerCase();
+}
+
+/**
+ * Groups jobs by normalized company name when 2 or more jobs belong to the same
+ * named company, keeping single-job companies and link-only jobs ungrouped, and
+ * sorting entries stably across active-starred -> active-normal -> ended-starred -> ended-normal.
+ */
+export function buildCompanyBoardEntries(
+  jobs: readonly JobCardData[],
+): CompanyBoardEntry[] {
+  const sorted = sortJobsByStar(jobs);
+  const counts = new Map<string, number>();
+  for (const job of sorted) {
+    const key = normalizeCompanyGroupKey(job.company);
+    if (!key) continue;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  type GroupEntry = Extract<CompanyBoardEntry, { kind: 'group' }>;
+  const groupsByKey = new Map<string, GroupEntry>();
+  const entries: CompanyBoardEntry[] = [];
+
+  for (const job of sorted) {
+    const key = normalizeCompanyGroupKey(job.company);
+    if (!key || (counts.get(key) ?? 0) < 2) {
+      entries.push({ kind: 'single', job });
+      continue;
+    }
+
+    let group = groupsByKey.get(key);
+    if (!group) {
+      group = {
+        kind: 'group',
+        key,
+        company: job.company.trim(),
+        jobs: [],
+        activeCount: 0,
+        endedCount: 0,
+        hasStarred: false,
+        allEnded: true,
+      };
+      groupsByKey.set(key, group);
+      entries.push(group);
+    }
+
+    group.jobs.push(job);
+    if (job.result === null) {
+      group.activeCount += 1;
+      group.allEnded = false;
+    } else {
+      group.endedCount += 1;
+    }
+    if (job.starred) {
+      group.hasStarred = true;
+    }
+  }
+
+  const activeStarred: CompanyBoardEntry[] = [];
+  const activeNormal: CompanyBoardEntry[] = [];
+  const endedStarred: CompanyBoardEntry[] = [];
+  const endedNormal: CompanyBoardEntry[] = [];
+
+  for (const entry of entries) {
+    const isEnded =
+      entry.kind === 'group' ? entry.allEnded : entry.job.result !== null;
+    const isStarred =
+      entry.kind === 'group' ? entry.hasStarred : entry.job.starred;
+    if (isEnded) {
+      if (isStarred) endedStarred.push(entry);
+      else endedNormal.push(entry);
+    } else if (isStarred) {
+      activeStarred.push(entry);
+    } else {
+      activeNormal.push(entry);
+    }
+  }
+
   return [...activeStarred, ...activeNormal, ...endedStarred, ...endedNormal];
 }
 

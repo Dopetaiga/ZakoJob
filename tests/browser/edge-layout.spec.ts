@@ -483,3 +483,137 @@ test('分类筛选条在桌面筛选面试中（含笔试），从月历定位 O
   );
   await expectNoHorizontalOverflow(page);
 });
+
+test('按公司分组：默认关闭与持久化、多岗位折叠与展开末节点对齐、日程定位与新建自动展开', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto(new URL('schedule-demo.html?scene=dense-month', server.baseUrl).href);
+  await page.evaluate(() => localStorage.removeItem('zakojob.ui.groupByCompany'));
+  await page.reload();
+
+  const toggleBtn = page.locator('[data-action="toggle-group-by-company"]');
+  await toggleBtn.waitFor();
+  await expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
+
+  // 为「青禾科技」新增 1 个岗位形成活跃多岗位公司，并将已有「长风大模型」标为已挂并改归「栖原软件」形成全组已结束公司
+  await page.locator('.zj-jobs-section [data-action="add-job"]').click();
+  let form = page.locator('dialog[open] form');
+  await form.locator('[name="company"]').fill('青禾科技');
+  await form.locator('[name="position"]').fill('数据平台研发');
+  await form.locator('button[type="submit"]').click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+  const changfengCard = page.locator('.zj-desktop-card[data-job-id="dm-10-changfeng"]');
+  await changfengCard.locator('[data-action="set-result-rejected"]').click();
+  await expect(changfengCard).toHaveClass(/is-ended/);
+  await changfengCard.locator('[data-action="open-more-menu"]').click();
+  await page.locator('.zj-menu-popover [data-action="menu-edit-details"]').click();
+  form = page.locator('dialog[open] form');
+  await form.locator('[name="company"]').fill('栖原软件');
+  await form.locator('button[type="submit"]').click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+  // 开启「按公司分组」
+  await toggleBtn.click();
+  await expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
+  const persisted = await page.evaluate(() => localStorage.getItem('zakojob.ui.groupByCompany'));
+  expect(persisted).toBe('1');
+
+  const qingheGroup = page.locator('.zj-company-group[data-company-key="青禾科技"]');
+  const qiyuanGroup = page.locator('.zj-company-group[data-company-key="栖原软件"]');
+  const qingheHeader = qingheGroup.locator('.zj-company-group-header');
+  const qiyuanHeader = qiyuanGroup.locator('.zj-company-group-header');
+
+  await expect(qingheHeader).toHaveAttribute('aria-expanded', 'false');
+  await expect(qingheHeader).toContainText('2 个岗位');
+  await expect(qingheHeader).toContainText('2 跟进中');
+  await expect(qiyuanHeader).toHaveAttribute('aria-expanded', 'false');
+  await expect(qiyuanHeader).toContainText('2 个岗位');
+  await expect(qiyuanHeader).toContainText('2 已结束');
+
+  // 单岗位公司（如拾光数据）直接平铺为普通卡片，不套折叠壳
+  await expect(page.locator('.zj-desktop-list > .zj-desktop-card[data-job-id="dm-5-shiguang"]')).toHaveCount(1);
+
+  // 全组已结束公司（栖原软件）沉底在活跃单岗位（拾光数据）之后
+  const shiguangBox = await page.locator('.zj-desktop-card[data-job-id="dm-5-shiguang"]').boundingBox();
+  const qiyuanBox = await qiyuanHeader.boundingBox();
+  expect(shiguangBox && qiyuanBox).toBeTruthy();
+  expect(qiyuanBox!.y).toBeGreaterThan(shiguangBox!.y);
+
+  // 从月历点击青禾科技二面安排，自动展开青禾科技分组并定位高亮
+  await page.locator('.zj-workspace-calendar .zj-cal-cell[data-date="2026-11-27"]').click();
+  await page.locator('.zj-workspace-calendar .zj-schedule-event-btn', { hasText: '青禾科技' }).first().click();
+  await expect(qingheHeader).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.zj-desktop-card[data-job-id="dm-1-qinghe"]')).toHaveAttribute(
+    'data-located',
+    'true',
+  );
+
+  // 展开后青禾科技子卡片的末节点仍与 4 列表头「最新进展」左边缘对齐
+  const column = page.locator('.zj-list-columns').getByText('最新进展');
+  const colLeft = (await column.boundingBox())!.x;
+  const currentSteps = await page.locator('.zj-desktop-card .zj-step[data-current]').evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().left),
+  );
+  expect(currentSteps.length).toBeGreaterThan(3);
+  for (const x of currentSteps) {
+    expect(Math.abs(x - colLeft)).toBeLessThan(1);
+  }
+
+  // 点击分组头收起，再新建岗位归入该折叠公司时自动展开
+  await qingheHeader.click();
+  await expect(qingheHeader).toHaveAttribute('aria-expanded', 'false');
+  await page.locator('.zj-jobs-section [data-action="add-job"]').click();
+  form = page.locator('dialog[open] form');
+  await form.locator('[name="company"]').fill('青禾科技');
+  await form.locator('[name="position"]').fill('算法实习生');
+  await form.locator('button[type="submit"]').click();
+  await expect(qingheHeader).toHaveAttribute('aria-expanded', 'true');
+  await expect(qingheHeader).toContainText('3 个岗位');
+  await expectNoHorizontalOverflow(page);
+
+  // 刷新后仍保持开启持久化状态
+  await page.reload();
+  await expect(page.locator('[data-action="toggle-group-by-company"]')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.evaluate(() => localStorage.removeItem('zakojob.ui.groupByCompany'));
+});
+
+for (const width of [390, 320]) {
+  test(`手机端按公司分组开关与折叠头达到 44px 触控高度且零整页溢出 @ ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(new URL('schedule-demo.html?scene=dense-month', server.baseUrl).href);
+    await page.evaluate(() => localStorage.removeItem('zakojob.ui.groupByCompany'));
+    await page.reload();
+
+    // 新增 1 个青禾科技岗位形成多岗位分组
+    await page.locator('.zj-jobs-section [data-action="add-job"]').click();
+    const form = page.locator('dialog[open] form');
+    await form.locator('[name="company"]').fill('青禾科技');
+    await form.locator('[name="position"]').fill('移动端研发');
+    await form.locator('button[type="submit"]').click();
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+    const toggleBtn = page.locator('[data-action="toggle-group-by-company"]');
+    const toggleBox = await toggleBtn.boundingBox();
+    expect(toggleBox).toBeTruthy();
+    expect(toggleBox!.height).toBeGreaterThanOrEqual(44);
+
+    await toggleBtn.click();
+    await expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
+
+    const groupHeader = page.locator('.zj-company-group[data-company-key="青禾科技"] .zj-company-group-header');
+    await expect(groupHeader).toHaveAttribute('aria-expanded', 'false');
+    const headerBox = await groupHeader.boundingBox();
+    expect(headerBox).toBeTruthy();
+    expect(headerBox!.height).toBeGreaterThanOrEqual(44);
+    await expectNoHorizontalOverflow(page);
+
+    await groupHeader.click();
+    await expect(groupHeader).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('.zj-company-group[data-company-key="青禾科技"] .zj-mobile-card')).toHaveCount(2);
+    await expectNoHorizontalOverflow(page);
+    await page.evaluate(() => localStorage.removeItem('zakojob.ui.groupByCompany'));
+  });
+}
