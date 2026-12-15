@@ -48,12 +48,18 @@ export function createCardActionsGroup(options: CardActionsGroupOptions): HTMLEl
   for (const action of actions) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `zj-card-action-btn${action.primary ? ' is-primary' : ''}`;
+    btn.className = `zj-card-action-btn${action.primary ? ' is-primary' : ''}${'danger' in action && action.danger ? ' is-danger' : ''}`;
     btn.dataset.jobId = job.id;
 
     if (action.kind === 'complete-current') {
       btn.dataset.action = action.actionId;
       btn.dataset.targetStepId = action.targetStep.id;
+      btn.setAttribute(
+        'aria-label',
+        action.actionId === 'complete-assessment'
+          ? `标记笔试已完成 · ${displayName}`
+          : `标记${action.label} · ${displayName}`,
+      );
       btn.append(createIcon('check'), document.createTextNode(action.label));
       btn.addEventListener('click', () => {
         callbacks?.onCompleteCurrentStep?.(job, action.targetStep);
@@ -61,18 +67,34 @@ export function createCardActionsGroup(options: CardActionsGroupOptions): HTMLEl
     } else if (action.kind === 'edit-step') {
       btn.dataset.action = action.actionId;
       btn.dataset.targetStepId = action.targetStep.id;
+      btn.setAttribute('aria-label', `添加答复期限 · ${displayName}`);
       btn.textContent = action.label;
       btn.addEventListener('click', () => {
         callbacks?.onRequestEditStep?.(job, action.targetStep);
       });
     } else if (action.kind === 'append-step') {
       btn.dataset.action = `log-${action.actionId}`;
+      const semanticPrefix =
+        action.actionId === 'applied'
+          ? '标记已投递'
+          : action.actionId === 'oc'
+            ? '收到 OC'
+            : `收到${action.label}`;
+      btn.setAttribute('aria-label', `${semanticPrefix} · ${displayName}`);
       btn.textContent = action.label;
       btn.addEventListener('click', () => {
         callbacks?.onSubmitNewStep?.(job, action.input);
       });
+    } else if (action.kind === 'set-result') {
+      btn.dataset.action = action.actionId;
+      btn.setAttribute('aria-label', `已挂 · ${displayName}`);
+      btn.textContent = action.label;
+      btn.addEventListener('click', () => {
+        callbacks?.onSetResult?.(job, action.result);
+      });
     } else if (action.kind === 'clear-result') {
       btn.dataset.action = 'clear-result';
+      btn.setAttribute('aria-label', `恢复跟进 · ${displayName}`);
       btn.append(createIcon('rotate-ccw'), document.createTextNode(action.label));
       btn.addEventListener('click', () => {
         callbacks?.onSetResult?.(job, null);
@@ -80,6 +102,7 @@ export function createCardActionsGroup(options: CardActionsGroupOptions): HTMLEl
     } else {
       btn.dataset.action = 'open-outcome-menu';
       btn.setAttribute('aria-expanded', String(isOutcomeMenuOpen));
+      btn.setAttribute('aria-label', `更正结果 · ${displayName}`);
       btn.textContent = action.label;
       btn.addEventListener('click', () => {
         (onOpenOutcomeMenu ?? onOpenMoreMenu)?.(job, btn);
@@ -157,11 +180,11 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
   const subtitle = document.createElement('div');
   subtitle.className = 'zj-menu-subtitle';
   if (ended) {
-    subtitle.textContent = `当前结果：${job.result === 'rejected' ? '已挂' : '已拒'}（保留最后进展）`;
+    subtitle.textContent = job.result === 'rejected' ? '已挂' : '已拒';
   } else if (latestStep) {
-    subtitle.textContent = `当前环节：${formatStepInlineText(latestStep)}`;
+    subtitle.textContent = formatStepInlineText(latestStep);
   } else {
-    subtitle.textContent = '尚未登记进展';
+    subtitle.textContent = '未登记进展';
   }
   headText.append(subtitle);
 
@@ -197,9 +220,10 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
       otherBtn.type = 'button';
       otherBtn.className = 'zj-menu-action';
       otherBtn.dataset.action = 'other-progress';
+      otherBtn.setAttribute('aria-label', '登记其他进展');
       otherBtn.append(
         createIcon('circle-plus'),
-        document.createTextNode('登记其他进展'),
+        document.createTextNode('其他进展'),
         createIcon('chevron-right', 'zj-icon zj-icon-trailing'),
       );
       otherBtn.addEventListener('click', () => {
@@ -216,10 +240,14 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
       editCurrentBtn.className = 'zj-menu-action';
       editCurrentBtn.dataset.action = 'edit-current-step';
       editCurrentBtn.dataset.targetStepId = latestStep.id;
-      const editLabel =
-        latestStep.kind === 'written_offer' && !latestStep.deadline
-          ? '添加答复期限'
-          : `编辑${stepParts.primary}`;
+      const isOfferAddDeadline =
+        latestStep.kind === 'written_offer' && !latestStep.deadline;
+      const editLabel = isOfferAddDeadline
+        ? '答复期限'
+        : `编辑${stepParts.primary}`;
+      if (isOfferAddDeadline) {
+        editCurrentBtn.setAttribute('aria-label', '添加答复期限');
+      }
       editCurrentBtn.append(createIcon('pencil'), document.createTextNode(editLabel));
       editCurrentBtn.addEventListener('click', () => {
         onClose();
@@ -235,9 +263,10 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
       removeBtn.className = 'zj-menu-action';
       removeBtn.dataset.action = 'remove-latest-step';
       removeBtn.dataset.targetStepId = latestStep.id;
+      removeBtn.setAttribute('aria-label', `撤回末步（${stepParts.primary}）`);
       removeBtn.append(
         createIcon('rotate-ccw'),
-        document.createTextNode(`撤回末步（${stepParts.primary}）`),
+        document.createTextNode(`撤回${stepParts.primary}`),
       );
       removeBtn.addEventListener('click', () => {
         onClose();
@@ -264,9 +293,13 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
       editInfoBtn.type = 'button';
       editInfoBtn.className = 'zj-menu-action';
       editInfoBtn.dataset.action = 'menu-edit-details';
+      editInfoBtn.setAttribute(
+        'aria-label',
+        needsSupplement ? '补充岗位资料' : '编辑岗位资料',
+      );
       editInfoBtn.append(
         createIcon('file-text'),
-        document.createTextNode(needsSupplement ? '补充岗位资料' : '编辑岗位资料'),
+        document.createTextNode(needsSupplement ? '补资料' : '编辑资料'),
       );
       editInfoBtn.addEventListener('click', () => {
         onClose();
@@ -296,20 +329,6 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
     resultLabel.textContent = '申请结果';
     menu.append(resultLabel);
 
-    const rejectedBtn = document.createElement('button');
-    rejectedBtn.type = 'button';
-    rejectedBtn.className = `zj-menu-action is-danger${job.result === 'rejected' ? ' is-selected' : ''}`;
-    rejectedBtn.dataset.action = 'set-result-rejected';
-    rejectedBtn.setAttribute('aria-label', '已挂，招聘方结束');
-    rejectedBtn.append(
-      createIcon('circle-x'),
-      document.createTextNode('已挂（招聘方结束）'),
-    );
-    rejectedBtn.addEventListener('click', () => {
-      callbacks.onSetResult?.(job, 'rejected');
-      onClose();
-    });
-
     const declinedBtn = document.createElement('button');
     declinedBtn.type = 'button';
     declinedBtn.className = `zj-menu-action${job.result === 'declined' ? ' is-selected' : ''}`;
@@ -317,16 +336,28 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
     declinedBtn.setAttribute('aria-label', '已拒，我主动拒绝');
     declinedBtn.append(
       createIcon('minus'),
-      document.createTextNode('已拒（我主动拒绝）'),
+      document.createTextNode('已拒'),
     );
     declinedBtn.addEventListener('click', () => {
       callbacks.onSetResult?.(job, 'declined');
       onClose();
     });
 
-    menu.append(rejectedBtn, declinedBtn);
-
     if (ended) {
+      const rejectedBtn = document.createElement('button');
+      rejectedBtn.type = 'button';
+      rejectedBtn.className = `zj-menu-action is-danger${job.result === 'rejected' ? ' is-selected' : ''}`;
+      rejectedBtn.dataset.action = 'set-result-rejected';
+      rejectedBtn.setAttribute('aria-label', '已挂，招聘方结束');
+      rejectedBtn.append(
+        createIcon('circle-x'),
+        document.createTextNode('已挂'),
+      );
+      rejectedBtn.addEventListener('click', () => {
+        callbacks.onSetResult?.(job, 'rejected');
+        onClose();
+      });
+
       const clearBtn = document.createElement('button');
       clearBtn.type = 'button';
       clearBtn.className = 'zj-menu-action';
@@ -339,7 +370,9 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
         callbacks.onSetResult?.(job, null);
         onClose();
       });
-      menu.append(clearBtn);
+      menu.append(rejectedBtn, declinedBtn, clearBtn);
+    } else {
+      menu.append(declinedBtn);
     }
   }
 
@@ -377,8 +410,10 @@ export function createOutcomeMenu(options: OutcomeMenuOptions): HTMLElement {
   const subtitle = document.createElement('div');
   subtitle.className = 'zj-menu-subtitle';
   subtitle.textContent = ended
-    ? `当前结果：${job.result === 'rejected' ? '已挂' : '已拒'}（保留最后进展）`
-    : '标记结果不影响已登记的进展时间线';
+    ? job.result === 'rejected'
+      ? '已挂'
+      : '已拒'
+    : '结果不影响已登记进展';
   headText.append(subtitle);
 
   const closeBtn = document.createElement('button');
@@ -397,7 +432,7 @@ export function createOutcomeMenu(options: OutcomeMenuOptions): HTMLElement {
   rejectedBtn.className = `zj-menu-action is-danger${job.result === 'rejected' ? ' is-selected' : ''}`;
   rejectedBtn.dataset.action = 'set-result-rejected';
   rejectedBtn.setAttribute('aria-label', '已挂，招聘方结束');
-  rejectedBtn.append(createIcon('circle-x'), document.createTextNode('已挂（招聘方结束）'));
+  rejectedBtn.append(createIcon('circle-x'), document.createTextNode('已挂'));
   rejectedBtn.addEventListener('click', () => {
     callbacks?.onSetResult?.(job, 'rejected');
     onClose();
@@ -408,7 +443,7 @@ export function createOutcomeMenu(options: OutcomeMenuOptions): HTMLElement {
   declinedBtn.className = `zj-menu-action${job.result === 'declined' ? ' is-selected' : ''}`;
   declinedBtn.dataset.action = 'set-result-declined';
   declinedBtn.setAttribute('aria-label', '已拒，我主动拒绝');
-  declinedBtn.append(createIcon('minus'), document.createTextNode('已拒（我主动拒绝）'));
+  declinedBtn.append(createIcon('minus'), document.createTextNode('已拒'));
   declinedBtn.addEventListener('click', () => {
     callbacks?.onSetResult?.(job, 'declined');
     onClose();

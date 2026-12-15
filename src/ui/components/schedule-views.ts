@@ -112,12 +112,10 @@ export function createCalendarView(
 
   const activeEvents = listScheduleEvents(jobs).filter((ev) => ev.active);
   const eventsByDate = new Map<string, ScheduleEvent[]>();
-  let busiestDay = 0;
   for (const ev of activeEvents) {
     const list = eventsByDate.get(ev.date) ?? [];
     list.push(ev);
     eventsByDate.set(ev.date, list);
-    busiestDay = Math.max(busiestDay, list.length);
   }
 
   const jobNameById = new Map<string, string>();
@@ -383,13 +381,8 @@ export function createCalendarView(
       agenda.append(list);
     }
 
-    // Keep the month grid in place while selecting days, and the tab order in reading order.
-    if (placement === 'sidebar') {
-      agenda.style.setProperty('--zj-agenda-rows', String(Math.max(1, Math.min(4, busiestDay))));
-      root.append(agenda, head, grid);
-    } else {
-      root.append(head, grid, agenda);
-    }
+    // Keep the month grid above the selected-day agenda in natural reading order.
+    root.append(head, grid, agenda);
     restoreFocusKey(
       root,
       activeFocusKey,

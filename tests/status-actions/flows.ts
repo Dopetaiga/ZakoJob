@@ -76,7 +76,7 @@ export async function pressAndSettle(
   return banner;
 }
 
-/** 断言卡面上按设计表应出现的状态按钮（可访问名整词匹配）。 */
+/** 断言卡面上按设计表应出现的状态按钮（按按钮可见文案整词匹配）。 */
 export async function expectStatusButtons(
   card: Locator,
   names: string[],
@@ -84,7 +84,7 @@ export async function expectStatusButtons(
 ): Promise<void> {
   for (const name of names) {
     await card
-      .getByRole('button', { name: new RegExp(`^${name}$`) })
+      .locator('button.zj-card-action-btn', { hasText: new RegExp(`^${name}$`) })
       .first()
       .waitFor({ timeout: WAIT });
   }
@@ -97,7 +97,7 @@ export async function expectNoStatusButtons(
 ): Promise<void> {
   for (const name of names) {
     assert.equal(
-      await card.getByRole('button', { name: new RegExp(`^${name}$`) }).count(),
+      await card.locator('button.zj-card-action-btn', { hasText: new RegExp(`^${name}$`) }).count(),
       0,
       `${label} 不应出现「${name}」按钮`,
     );
@@ -187,13 +187,19 @@ export async function registerRoundViaOtherProgress(
     .waitFor({ timeout: WAIT });
 }
 
-/** 「更多 → 申请结果」分组：独立选择已挂（招聘方结束）或已拒（本人拒绝）。 */
+/** 申请结果：跟进中岗位「已挂」直达卡面，菜单内「申请结果」分组保留「已拒」。 */
 export async function recordOutcome(
   page: Page,
   card: Locator,
   kind: '已挂' | '已拒',
 ): Promise<void> {
-  const nameRe = kind === '已挂' ? /招聘方结束/ : /我主动拒绝/;
+  if (kind === '已挂') {
+    await card.locator('[data-action="set-result-rejected"]').first().click({ timeout: WAIT });
+    await page
+      .locator('.zj-feedback-banner[data-tone="saved"]')
+      .waitFor({ timeout: WAIT });
+    return;
+  }
   const menu = await openMoreMenu(page, card);
   const groupLabel = menu.locator('.zj-menu-group-label', { hasText: '申请结果' });
   assert.equal(
@@ -201,7 +207,7 @@ export async function recordOutcome(
     1,
     '「更多」菜单应有独立的「申请结果」分组',
   );
-  await menu.getByRole('button', { name: nameRe }).click({ timeout: WAIT });
+  await menu.getByRole('button', { name: /我主动拒绝/ }).click({ timeout: WAIT });
   await page
     .locator('.zj-feedback-banner[data-tone="saved"]')
     .waitFor({ timeout: WAIT });
@@ -209,7 +215,7 @@ export async function recordOutcome(
 
 /** 已挂/已拒之后清除结果（卡面「恢复跟进」按钮）。 */
 export async function clearOutcome(page: Page, card: Locator): Promise<void> {
-  await pressAndSettle(page, card.getByRole('button', { name: /^恢复跟进$/ }));
+  await pressAndSettle(page, card.locator('[data-action="clear-result"]'));
 }
 
 /** 撤回仅对末节点开放：点末节点打开对话框，用其中的「撤回末步」。 */
@@ -302,41 +308,41 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
   await card.getByRole('button', { name: /星标/ }).click();
   await card.getByRole('button', { name: /取消星标/ }).waitFor({ timeout: WAIT });
 
-  // 设计表：收藏，尚无节点 → 已投递；有公司+职位的卡不得出现「补资料」高亮
-  await expectStatusButtons(card, ['已投递'], `${label} 收藏无节点`);
+  // 设计表：收藏，尚无节点 → 已投递、已挂；有公司+职位的卡不得出现「补资料」高亮
+  await expectStatusButtons(card, ['已投递', '已挂'], `${label} 收藏无节点`);
   assert.equal(
     await card.getByRole('button', { name: /^补资料/ }).count(),
     0,
     `${label} 已有公司+职位的卡不应出现「补资料」`,
   );
 
-  // 已投递 → 收到笔试、收到面试
-  await pressAndSettle(page, card.getByRole('button', { name: /^已投递$/ }));
-  await expectStatusButtons(card, ['收到笔试', '收到面试'], `${label} 已投递`);
+  // 已投递 → 笔试、面试、已挂
+  await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^已投递$/ }));
+  await expectStatusButtons(card, ['笔试', '面试', '已挂'], `${label} 已投递`);
   await expectNoStatusButtons(card, ['已投递'], label);
 
-  // 笔试待完成 → 标记笔试已完成
-  await pressAndSettle(page, card.getByRole('button', { name: /^收到笔试$/ }));
-  await expectStatusButtons(card, ['标记笔试已完成'], `${label} 笔试待完成`);
+  // 笔试待完成 → 笔试完成、已挂
+  await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^笔试$/ }));
+  await expectStatusButtons(card, ['笔试完成', '已挂'], `${label} 笔试待完成`);
 
-  // 笔试已完成 → 收到面试
-  await pressAndSettle(page, card.getByRole('button', { name: /^标记笔试已完成$/ }));
-  await expectStatusButtons(card, ['收到面试'], `${label} 笔试已完成`);
+  // 笔试已完成 → 面试、已挂
+  await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^笔试完成$/ }));
+  await expectStatusButtons(card, ['面试', '已挂'], `${label} 笔试已完成`);
 
-  // 收到通知时尚未确定时间：点「收到面试」保存面试节点且时间留空
+  // 收到通知时尚未确定时间：点「面试」保存面试节点且时间留空
   const idsBeforeInterview = await stepIds(card);
-  await pressAndSettle(page, card.getByRole('button', { name: /^收到面试$/ }));
+  await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^面试$/ }));
   assert.deepEqual(
     await stepTitles(card),
     ['已投递', '笔试 / 测评 · 已完成', '一面 · 待面试'],
-    `${label} 收到面试应保存一个待面试节点（轮次取可更正初值）`,
+    `${label} 面试应保存一个待面试节点（轮次取可更正初值）`,
   );
   assert.equal(
     (await stepIds(card)).length,
     idsBeforeInterview.length + 1,
-    `${label} 收到面试只新增一个节点`,
+    `${label} 面试只新增一个节点`,
   );
-  await expectStatusButtons(card, ['标记一面已面'], `${label} 本轮待面试（动作名明确）`);
+  await expectStatusButtons(card, ['一面已面', '已挂'], `${label} 本轮待面试（动作名明确）`);
 
   // 点该节点补录时间，只更正该节点，节点 ID 稳定
   const editor = await openStepEditor(page, card, '一面');
@@ -360,11 +366,11 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
     `${label} 补录时间不得改变任何节点 ID`,
   );
 
-  // 本轮已面 → 收到下轮面试、收到 OC（预测下阶段动作）
-  await pressAndSettle(page, card.getByRole('button', { name: /^标记一面已面$/ }));
+  // 本轮已面 → 下轮面试、OC、已挂（预测下阶段动作）
+  await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^一面已面$/ }));
   await expectStatusButtons(
     card,
-    ['收到下轮面试', '收到 OC'],
+    ['下轮面试', 'OC', '已挂'],
     `${label} 本轮已面`,
   );
   const pastTime = card.locator('span.zj-step-time.is-past');
@@ -374,24 +380,24 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
     `${label} 已面后时间保留并降低字重`,
   );
 
-  // 回看旧节点后再推进：把时间线滑到最早，再点「标记二面已面」仍指向最新二面
-  await pressAndSettle(page, card.getByRole('button', { name: /^收到下轮面试$/ }));
-  await expectStatusButtons(card, ['标记二面已面'], `${label} 二面待面试`);
+  // 回看旧节点后再推进：把时间线滑到最早，再点「二面已面」仍指向最新二面
+  await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^下轮面试$/ }));
+  await expectStatusButtons(card, ['二面已面', '已挂'], `${label} 二面待面试`);
   await scrollTimelineToEarliest(card);
-  await pressAndSettle(page, card.getByRole('button', { name: /^标记二面已面$/ }));
+  await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^二面已面$/ }));
   assert.deepEqual(
     await stepTitles(card),
     ['已投递', '笔试 / 测评 · 已完成', '一面 · 已面', '二面 · 已面'],
     `${label} 回看旧节点后推进必须仍作用于最新二面`,
   );
 
-  // OC → 收到书面 Offer
-  await pressAndSettle(page, card.getByRole('button', { name: /^收到 OC$/ }));
-  await expectStatusButtons(card, ['收到书面 Offer'], `${label} OC`);
+  // OC → 书面 Offer、已挂
+  await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^OC$/ }));
+  await expectStatusButtons(card, ['书面 Offer', '已挂'], `${label} OC`);
 
-  // 书面 Offer → 「添加答复期限」动作 + 常驻提示小字已清理
-  await pressAndSettle(page, card.getByRole('button', { name: /^收到书面 Offer$/ }));
-  await expectStatusButtons(card, ['添加答复期限'], `${label} 书面 Offer 无期限`);
+  // 书面 Offer → 「答复期限」「已挂」动作 + 常驻提示小字已清理
+  await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^书面 Offer$/ }));
+  await expectStatusButtons(card, ['答复期限', '已挂'], `${label} 书面 Offer 无期限`);
   assert.equal(
     (await card.getByText('点 Offer 节点可补答复期限').count()),
     0,
@@ -399,7 +405,7 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
   );
   await expectNoStatusButtons(
     card,
-    ['已投递', '收到笔试', '收到面试', '标记笔试已完成', '收到下轮面试', '收到 OC', '收到书面 Offer'],
+    ['已投递', '笔试', '面试', '笔试完成', '下轮面试', 'OC', '书面 Offer'],
     `${label} 书面 Offer`,
   );
   const offerEditor = await openStepEditor(page, card, '书面 Offer');
@@ -410,10 +416,10 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
     .locator('.zj-agenda-section')
     .getByText('答复截至')
     .waitFor({ timeout: WAIT });
-  // 已设期限后「添加答复期限」动作消失
-  await expectNoStatusButtons(card, ['添加答复期限'], `${label} 已设期限`);
+  // 已设期限后「答复期限」动作消失
+  await expectNoStatusButtons(card, ['答复期限'], `${label} 已设期限`);
 
-  // 「更多 → 申请结果」：已挂 → 结果标签与最后进展同时显示
+  // 卡面快捷「已挂」 → 结果标签与最后进展同时显示
   await recordOutcome(page, card, '已挂');
   await card
     .locator('.zj-result-badge', { hasText: '已挂' })
@@ -423,9 +429,9 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
     `${label} 已挂后仍可读到最后进展`,
   );
 
-  // 更正为已拒（卡面「更正结果」→ 更多菜单）
+  // 更正为已拒（卡面「更正结果」→ 结果菜单）
   await card
-    .getByRole('button', { name: /^更正结果$/ })
+    .locator('[data-action="open-outcome-menu"]')
     .first()
     .click({ timeout: WAIT });
   const correctMenu = page.locator('.zj-menu').first();
@@ -435,39 +441,40 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
     .locator('.zj-result-badge', { hasText: '已拒' })
     .waitFor({ timeout: WAIT });
 
-  // 清除结果恢复跟进（卡面「恢复跟进」）；末节点为已设期限的书面 Offer，无新增事件按钮
+  // 清除结果恢复跟进（卡面「恢复跟进」）；末节点为已设期限的书面 Offer，保留「已挂」快捷按钮
   await clearOutcome(page, card);
   await card
     .locator('.zj-result-badge')
     .waitFor({ state: 'detached', timeout: WAIT });
+  await expectStatusButtons(card, ['已挂'], `${label} 恢复跟进后保留卡面「已挂」`);
   await expectNoStatusButtons(
     card,
-    ['已投递', '收到笔试', '收到面试', '标记笔试已完成', '收到下轮面试', '收到 OC', '收到书面 Offer'],
+    ['已投递', '笔试', '面试', '笔试完成', '下轮面试', 'OC', '书面 Offer', '答复期限'],
     `${label} 恢复跟进后按末节点（已设期限 Offer）不提供事件按钮`,
   );
 
   // 撤回仅对末节点开放：末节点对话框有「撤回末步」，非末节点没有
   await withdrawLastStep(page, card);
   await stepTitle(card, 'OC').waitFor({ timeout: WAIT });
-  await expectStatusButtons(card, ['收到书面 Offer'], `${label} 撤回 Offer 后`);
+  await expectStatusButtons(card, ['书面 Offer', '已挂'], `${label} 撤回 Offer 后`);
 
   await withdrawLastStep(page, card);
-  // 撤回 OC 后末节点为一面已面：主动作=收到下轮面试＋收到 OC，Offer 走「更多」
+  // 撤回 OC 后末节点为二面已面：主动作=下轮面试＋OC＋已挂，书面 Offer 走「更多」
   await expectStatusButtons(
     card,
-    ['收到下轮面试', '收到 OC'],
+    ['下轮面试', 'OC', '已挂'],
     `${label} 撤回 OC 后`,
   );
   await expectNoStatusButtons(
     card,
-    ['收到书面 Offer'],
+    ['书面 Offer'],
     `${label} 撤回 OC 后 Offer 不再占卡面`,
   );
 
   // 非末节点（一面）不得提供撤回
   await expectWithdrawHiddenFor(page, card, '一面', label);
 
-  // 「更多」菜单三组齐全（进展与节点／岗位资料／申请结果）
+  // 「更多」菜单三组齐全（进展与节点／岗位资料／申请结果），且跟进中岗位菜单内仅留「已拒」
   const menu = await openMoreMenu(page, card);
   for (const groupName of ['进展与节点', '岗位资料', '申请结果']) {
     assert.equal(
@@ -476,6 +483,8 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
       `${label} 「更多」菜单应有「${groupName}」分组`,
     );
   }
+  assert.equal(await menu.locator('[data-action="set-result-rejected"]').count(), 0);
+  assert.equal(await menu.locator('[data-action="set-result-declined"]').textContent(), '已拒');
   await closeMoreMenu(page, menu);
 
   // 重读：刷新后节点 ID 逐个稳定、资料与时间完整

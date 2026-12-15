@@ -200,7 +200,7 @@ test.describe('1.1 MiSans VF 字体渲染', () => {
     const cardIds = await fresh.locator('#demo-app .zj-desktop-card').evaluateAll(
       (cards) => cards.map((c) => (c as HTMLElement).dataset.jobId),
     );
-    expect(cardIds).toEqual(['qinghe', 'qiyuan', 'shiguang', 'link-42']);
+    expect(cardIds).toEqual(['qinghe', 'shiguang', 'link-42', 'qiyuan']);
     await expect(fresh.locator('.zj-demo-font-samples')).toBeVisible();
     await expectNoHorizontalOverflow(fresh);
     // 关键操作在回退布局下仍可完成：卡面状态推进动作

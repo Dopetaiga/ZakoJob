@@ -27,8 +27,11 @@ test('两种历史候选可分别对照卡内菜单和底部面板', async ({ pa
       const menu = page.getByRole('dialog', { name: '青禾科技更多操作' });
       await expect(menu).toHaveClass(new RegExp('zj-menu-' + menuContainer));
       await expect(menu).toHaveAttribute('data-job-id', 'qinghe');
-      // 申请结果在「更多」菜单内单独分组
+      // 申请结果在「更多」菜单内单独分组；跟进中岗位菜单仅留「已拒」，卡面外置「已挂」
       await expect(menu.locator('.zj-menu-group-label', { hasText: '申请结果' })).toBeVisible();
+      await expect(menu.locator('[data-action="set-result-declined"]')).toHaveText('已拒');
+      await expect(menu.locator('[data-action="set-result-rejected"]')).toHaveCount(0);
+      await expect(qcard(page, mode, 'qinghe').locator('[data-action="set-result-rejected"]')).toHaveText('已挂');
       await menu.getByRole('button', { name: '关闭更多菜单' }).click();
       await expect(menu).toHaveCount(0);
     }

@@ -11,6 +11,7 @@ import type {
   ApplicationResult,
   ContextualQuickAction,
   JobCardData,
+  JobCategoryFilter,
   JobStep,
   StepTimeValue,
 } from './types.ts';
@@ -34,19 +35,80 @@ export function sanitizeHttpUrl(rawUrl?: string | null): string | null {
 }
 
 /**
- * Sorts starred jobs ahead of unstarred jobs while preserving existing order within each group.
+ * Sorts active jobs ahead of ended jobs, with starred jobs first in each group,
+ * while preserving the caller's relative order within each bucket.
  */
 export function sortJobsByStar(jobs: readonly JobCardData[]): JobCardData[] {
-  const starred: JobCardData[] = [];
-  const normal: JobCardData[] = [];
+  const activeStarred: JobCardData[] = [];
+  const activeNormal: JobCardData[] = [];
+  const endedStarred: JobCardData[] = [];
+  const endedNormal: JobCardData[] = [];
   for (const job of jobs) {
-    if (job.starred) {
-      starred.push(job);
+    if (job.result !== null) {
+      if (job.starred) endedStarred.push(job);
+      else endedNormal.push(job);
+    } else if (job.starred) {
+      activeStarred.push(job);
     } else {
-      normal.push(job);
+      activeNormal.push(job);
     }
   }
-  return [...starred, ...normal];
+  return [...activeStarred, ...activeNormal, ...endedStarred, ...endedNormal];
+}
+
+export const JOB_CATEGORY_OPTIONS: ReadonlyArray<{
+  id: JobCategoryFilter;
+  label: string;
+}> = [
+  { id: 'all', label: '全部' },
+  { id: 'applying', label: '投递中' },
+  { id: 'interviewing', label: '面试中' },
+  { id: 'offer', label: 'Offer' },
+  { id: 'ended', label: '已结束' },
+];
+
+/**
+ * Classifies a job into one of four mutually exclusive coarse-grained categories
+ * based on application result and latest recorded step.
+ */
+export function getJobCategory(
+  job: JobCardData,
+): Exclude<JobCategoryFilter, 'all'> {
+  if (job.result !== null) {
+    return 'ended';
+  }
+  const latest = getLatestStep(job);
+  if (!latest || latest.kind === 'applied') {
+    return 'applying';
+  }
+  if (latest.kind === 'assessment' || latest.kind === 'interview') {
+    return 'interviewing';
+  }
+  return 'offer';
+}
+
+export function filterJobsByCategory(
+  jobs: readonly JobCardData[],
+  category: JobCategoryFilter,
+): JobCardData[] {
+  if (category === 'all') return [...jobs];
+  return jobs.filter((job) => getJobCategory(job) === category);
+}
+
+export function countJobsByCategory(
+  jobs: readonly JobCardData[],
+): Record<JobCategoryFilter, number> {
+  const counts: Record<JobCategoryFilter, number> = {
+    all: jobs.length,
+    applying: 0,
+    interviewing: 0,
+    offer: 0,
+    ended: 0,
+  };
+  for (const job of jobs) {
+    counts[getJobCategory(job)] += 1;
+  }
+  return counts;
 }
 
 export function formatUrlDisplay(rawUrl: string): string {
@@ -302,10 +364,10 @@ export function getResultLabel(result: ApplicationResult): string {
 export function getCompleteActionLabel(step: JobStep | null): string | null {
   if (!step) return null;
   if (step.kind === 'interview' && step.status === 'pending') {
-    return `标记${step.roundLabel.trim() || '面试'}已面`;
+    return `${step.roundLabel.trim() || '面试'}已面`;
   }
   if (step.kind === 'assessment' && !step.completed) {
-    return '标记笔试已完成';
+    return '笔试完成';
   }
   return null;
 }
@@ -362,121 +424,129 @@ export function getContextualJobActions(
   }
 
   const latestStep = getLatestStep(job);
-  if (!latestStep) {
-    return [
-      {
-        kind: 'append-step',
-        actionId: 'applied',
-        label: '已投递',
-        input: { kind: 'applied' },
-        primary: true,
-      },
-    ];
-  }
+  const actions: ContextualQuickAction[] = [];
 
-  switch (latestStep.kind) {
-    case 'applied':
-      return [
-        {
-          kind: 'append-step',
-          actionId: 'assessment',
-          label: '收到笔试',
-          input: { kind: 'assessment', completed: false },
-          primary: false,
-        },
-        {
-          kind: 'append-step',
-          actionId: 'interview',
-          label: '收到面试',
-          input: {
-            kind: 'interview',
-            roundLabel: inferNextInterviewRound(job.steps),
-            status: 'pending',
-          },
-          primary: true,
-        },
-      ];
-    case 'assessment':
-      if (!latestStep.completed) {
-        return [
+  if (!latestStep) {
+    actions.push({
+      kind: 'append-step',
+      actionId: 'applied',
+      label: '已投递',
+      input: { kind: 'applied' },
+      primary: true,
+    });
+  } else {
+    switch (latestStep.kind) {
+      case 'applied':
+        actions.push(
           {
+            kind: 'append-step',
+            actionId: 'assessment',
+            label: '笔试',
+            input: { kind: 'assessment', completed: false },
+            primary: false,
+          },
+          {
+            kind: 'append-step',
+            actionId: 'interview',
+            label: '面试',
+            input: {
+              kind: 'interview',
+              roundLabel: inferNextInterviewRound(job.steps),
+              status: 'pending',
+            },
+            primary: true,
+          },
+        );
+        break;
+      case 'assessment':
+        if (!latestStep.completed) {
+          actions.push({
             kind: 'complete-current',
             actionId: 'complete-assessment',
-            label: '标记笔试已完成',
+            label: '笔试完成',
             targetStep: latestStep,
             primary: true,
-          },
-        ];
-      }
-      return [
-        {
-          kind: 'append-step',
-          actionId: 'interview',
-          label: '收到面试',
-          input: {
-            kind: 'interview',
-            roundLabel: inferNextInterviewRound(job.steps),
-            status: 'pending',
-          },
-          primary: true,
-        },
-      ];
-    case 'interview':
-      if (latestStep.status === 'pending') {
-        const round = latestStep.roundLabel.trim() || '面试';
-        return [
-          {
+          });
+        } else {
+          actions.push({
+            kind: 'append-step',
+            actionId: 'interview',
+            label: '面试',
+            input: {
+              kind: 'interview',
+              roundLabel: inferNextInterviewRound(job.steps),
+              status: 'pending',
+            },
+            primary: true,
+          });
+        }
+        break;
+      case 'interview':
+        if (latestStep.status === 'pending') {
+          const round = latestStep.roundLabel.trim() || '面试';
+          actions.push({
             kind: 'complete-current',
             actionId: 'complete-interview',
-            label: `标记${round}已面`,
+            label: `${round}已面`,
             targetStep: latestStep,
             primary: true,
-          },
-        ];
-      }
-      return [
-        {
-          kind: 'append-step',
-          actionId: 'interview',
-          label: '收到下轮面试',
-          input: {
-            kind: 'interview',
-            roundLabel: inferNextInterviewRound(job.steps),
-            status: 'pending',
-          },
-          primary: true,
-        },
-        {
-          kind: 'append-step',
-          actionId: 'oc',
-          label: '收到 OC',
-          input: { kind: 'oc' },
-          primary: false,
-        },
-      ];
-    case 'oc':
-      return [
-        {
-          kind: 'append-step',
-          actionId: 'written_offer',
-          label: '收到书面 Offer',
-          input: { kind: 'written_offer' },
-          primary: true,
-        },
-      ];
-    case 'written_offer':
-      return latestStep.deadline
-        ? []
-        : [
+          });
+        } else {
+          actions.push(
             {
-              kind: 'edit-step',
-              actionId: 'add-offer-deadline',
-              label: '添加答复期限',
-              targetStep: latestStep,
+              kind: 'append-step',
+              actionId: 'interview',
+              label: '下轮面试',
+              input: {
+                kind: 'interview',
+                roundLabel: inferNextInterviewRound(job.steps),
+                status: 'pending',
+              },
               primary: true,
             },
-          ];
+            {
+              kind: 'append-step',
+              actionId: 'oc',
+              label: 'OC',
+              input: { kind: 'oc' },
+              primary: false,
+            },
+          );
+        }
+        break;
+      case 'oc':
+        actions.push({
+          kind: 'append-step',
+          actionId: 'written_offer',
+          label: '书面 Offer',
+          input: { kind: 'written_offer' },
+          primary: true,
+        });
+        break;
+      case 'written_offer':
+        if (!latestStep.deadline) {
+          actions.push({
+            kind: 'edit-step',
+            actionId: 'add-offer-deadline',
+            label: '答复期限',
+            targetStep: latestStep,
+            primary: true,
+          });
+        }
+        break;
+    }
   }
+
+  actions.push({
+    kind: 'set-result',
+    actionId: 'set-result-rejected',
+    result: 'rejected',
+    label: '已挂',
+    primary: false,
+    danger: true,
+  });
+
+  return actions;
 }
 
 export function hasMetadata(job: JobCardData): boolean {

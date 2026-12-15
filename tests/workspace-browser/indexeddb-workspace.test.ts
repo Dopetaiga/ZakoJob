@@ -371,11 +371,11 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       const auroraCard = page.locator('.zj-desktop-card[aria-label="极光云"]');
       await auroraCard.waitFor();
 
-      // 2. 两份岗位加星再取消，验证普通组顺序
+      // 2. 两份岗位加星再取消，验证新投递置顶与普通组顺序
       const unstarredOrder = await page
         .locator('.zj-desktop-card')
         .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
-      assert.equal(unstarredOrder.length, 2);
+      assert.deepEqual(unstarredOrder, ['极光云', '星河数科'], '新投递岗位应排在上方');
       const [firstName, secondName] = unstarredOrder as [string, string];
       const firstCard = page.locator(`.zj-desktop-card[aria-label="${firstName}"]`);
       const secondCard = page.locator(`.zj-desktop-card[aria-label="${secondName}"]`);

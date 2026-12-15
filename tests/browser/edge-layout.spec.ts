@@ -383,3 +383,103 @@ for (const width of [390, 320]) {
     await expectNoHorizontalOverflow(page);
   });
 }
+
+test('宽桌面侧栏月历置顶于安排任务线之上，切换不同安排数量日期时月历顶边不偏移', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(new URL('schedule-demo.html?scene=dense-month', server.baseUrl).href);
+  const sidebarCal = page.locator('.zj-workspace-calendar .zj-calendar-view.is-sidebar');
+  await sidebarCal.waitFor();
+
+  const head = sidebarCal.locator('.zj-cal-head');
+  const grid = sidebarCal.locator('.zj-cal-grid');
+  const agenda = sidebarCal.locator('.zj-cal-agenda');
+
+  const emptyDay = sidebarCal.locator('.zj-cal-cell:not(.is-outside)[aria-label*="无安排"]').first();
+  const busyDay = sidebarCal.locator('.zj-cal-cell:not(.is-outside)[aria-label*="项安排"]').first();
+  await emptyDay.click();
+  const headBox1 = await head.boundingBox();
+  const gridBox1 = await grid.boundingBox();
+  const agendaBox1 = await agenda.boundingBox();
+  expect(headBox1 && gridBox1 && agendaBox1).toBeTruthy();
+  expect(headBox1!.y + headBox1!.height).toBeLessThanOrEqual(gridBox1!.y + 1);
+  expect(gridBox1!.y + gridBox1!.height).toBeLessThanOrEqual(agendaBox1!.y + 1);
+
+  await busyDay.click();
+  const gridBox2 = await grid.boundingBox();
+  const agendaBox2 = await agenda.boundingBox();
+  expect(gridBox2 && agendaBox2).toBeTruthy();
+  expect(Math.abs(gridBox2!.y - gridBox1!.y)).toBeLessThan(1);
+  expect(gridBox2!.y + gridBox2!.height).toBeLessThanOrEqual(agendaBox2!.y + 1);
+  await expectNoHorizontalOverflow(page);
+});
+
+for (const width of [390, 320]) {
+  test(`手机端卡面动作按钮具备清晰边线与 44px 触控，筛选条无整页溢出 @ ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(new URL('schedule-demo.html?scene=dense-month', server.baseUrl).href);
+    const bar = page.locator('.zj-category-bar');
+    await bar.waitFor();
+
+    const chipHeights = await bar.locator('.zj-category-chip').evaluateAll((chips) =>
+      chips.map((el) => el.getBoundingClientRect().height),
+    );
+    expect(chipHeights.length).toBe(5);
+    for (const h of chipHeights) {
+      expect(h).toBeGreaterThanOrEqual(44);
+    }
+
+    // 检查含「笔试 + 面试 + 已挂 + 更多」或「二面已面 + 已挂 + 更多」的手机卡片按钮边线与触控高度
+    const firstCard = page.locator('.zj-mobile-card').first();
+    const actionStyles = await firstCard.locator('.zj-card-action-btn').evaluateAll((btns) =>
+      btns.map((btn) => {
+        const cs = getComputedStyle(btn);
+        const rect = btn.getBoundingClientRect();
+        return {
+          text: btn.textContent?.trim() ?? '',
+          borderTopWidth: parseFloat(cs.borderTopWidth),
+          borderStyle: cs.borderTopStyle,
+          borderColor: cs.borderTopColor,
+          height: rect.height,
+        };
+      }),
+    );
+    expect(actionStyles.length).toBeGreaterThanOrEqual(2);
+    for (const st of actionStyles) {
+      expect(st.borderTopWidth).toBeGreaterThanOrEqual(1);
+      expect(st.borderStyle).not.toBe('none');
+      expect(st.borderColor).not.toBe('rgba(0, 0, 0, 0)');
+      expect(st.height).toBeGreaterThanOrEqual(44);
+    }
+
+    await expectNoHorizontalOverflow(page);
+  });
+}
+
+test('分类筛选条在桌面筛选面试中（含笔试），从月历定位 Offer 自动切回全部', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto(new URL('schedule-demo.html?scene=dense-month', server.baseUrl).href);
+  const bar = page.locator('.zj-category-bar');
+  await bar.waitFor();
+
+  const totalCount = await page.locator('.zj-desktop-card').count();
+  expect(totalCount).toBe(13);
+
+  await bar.locator('[data-category="interviewing"]').click();
+  await expect(bar.locator('[data-category="interviewing"]')).toHaveAttribute('aria-pressed', 'true');
+  const interviewingCount = await page.locator('.zj-desktop-card').count();
+  expect(interviewingCount).toBeGreaterThan(2);
+  expect(interviewingCount).toBeLessThan(totalCount);
+
+  // 点击月历上的书面 Offer（2026-12-03 拾光数据）跨分类定位
+  await page.locator('.zj-workspace-calendar [data-action="calendar-next-month"]').click();
+  await page.locator('.zj-workspace-calendar .zj-cal-cell[data-date="2026-12-03"]').click();
+  await page.locator('.zj-workspace-calendar .zj-schedule-event-btn', { hasText: '拾光数据' }).click();
+
+  await expect(bar.locator('[data-category="all"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.zj-desktop-card')).toHaveCount(totalCount);
+  await expect(page.locator('.zj-desktop-card[data-job-id="dm-5-shiguang"]')).toHaveAttribute(
+    'data-located',
+    'true',
+  );
+  await expectNoHorizontalOverflow(page);
+});

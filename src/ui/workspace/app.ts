@@ -28,11 +28,21 @@ import {
 } from '../components/schedule-views.ts';
 import { createStepFormDialog } from '../components/step-form-dialog.ts';
 import {
+  JOB_CATEGORY_OPTIONS,
+  countJobsByCategory,
+  filterJobsByCategory,
   formatStepInlineText,
+  getJobCategory,
   getJobDisplayName,
   resolveEffectiveLayout,
 } from '../format.ts';
-import { captureCardFocus, getActiveFocusElement, restoreCardFocus } from '../focus.ts';
+import {
+  captureCardFocus,
+  captureFocusKey,
+  getActiveFocusElement,
+  restoreCardFocus,
+  restoreFocusKey,
+} from '../focus.ts';
 import { createIcon } from '../icons.ts';
 import {
   addStepInputToLogPayload,
@@ -47,6 +57,7 @@ import {
 import type {
   JobBoardCallbacks,
   JobCardData,
+  JobCategoryFilter,
   MobileHistoryMode,
 } from '../types.ts';
 import {
@@ -117,6 +128,7 @@ export function createJobBoardApp(
   const navState = createScheduleNavigationState();
   const locateTimerRef: LocateTimerRef = { timer: null };
   let pendingLocateTarget: { jobId: string; stepId: string } | null = null;
+  let activeCategoryFilter: JobCategoryFilter = 'all';
 
   const mediaQuery =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -215,7 +227,10 @@ export function createJobBoardApp(
       const exists = jobs.some((j) => j.id === updatedCard.id);
       jobs = exists
         ? jobs.map((j) => (j.id === updatedCard.id ? updatedCard : j))
-        : [...jobs, updatedCard];
+        : [updatedCard, ...jobs];
+      if (!exists && activeCategoryFilter !== 'all' && getJobCategory(updatedCard) !== activeCategoryFilter) {
+        activeCategoryFilter = 'all';
+      }
       feedbackBanner.setState({
         tone: 'saved',
         message: formatCommandSaveSuccess(store.mode, successActionLabel),
@@ -711,8 +726,15 @@ export function createJobBoardApp(
 
   const handleScheduleSelect = (jobId: string, stepId: string): void => {
     const device = getActiveDevice();
+    const targetJob = jobs.find((j) => j.id === jobId);
+    const filteredOut =
+      activeCategoryFilter !== 'all' &&
+      (!targetJob || getJobCategory(targetJob) !== activeCategoryFilter);
     const needsSwitch = navState.activePage !== 'board';
-    if (needsSwitch) {
+    if (needsSwitch || filteredOut) {
+      if (filteredOut) {
+        activeCategoryFilter = 'all';
+      }
       pendingLocateTarget = { jobId, stepId };
       navState.activePage = normalizePageForDevice(
         'board',
@@ -744,6 +766,14 @@ export function createJobBoardApp(
   const agendaSection = createAgendaSection({
     jobs,
     onSelectJob(jobId) {
+      const targetJob = jobs.find((j) => j.id === jobId);
+      if (
+        activeCategoryFilter !== 'all' &&
+        (!targetJob || getJobCategory(targetJob) !== activeCategoryFilter)
+      ) {
+        activeCategoryFilter = 'all';
+        renderModules();
+      }
       const card = modulesContainer.querySelector<HTMLElement>(
         `[data-job-id="${CSS.escape(jobId)}"]`,
       );
@@ -791,6 +821,14 @@ export function createJobBoardApp(
         agendaSection.update({
           jobs,
           onSelectJob(jobId) {
+            const targetJob = jobs.find((j) => j.id === jobId);
+            if (
+              activeCategoryFilter !== 'all' &&
+              (!targetJob || getJobCategory(targetJob) !== activeCategoryFilter)
+            ) {
+              activeCategoryFilter = 'all';
+              renderModules();
+            }
             const card = modulesContainer.querySelector<HTMLElement>(
               `[data-job-id="${CSS.escape(jobId)}"]`,
             );
@@ -829,18 +867,75 @@ export function createJobBoardApp(
 
         jobsSection.append(head);
 
-        if (activeDevice === 'mobile') {
+        if (jobs.length > 0) {
+          const categoryBar = document.createElement('div');
+          categoryBar.className = 'zj-category-bar';
+          categoryBar.setAttribute('role', 'group');
+          categoryBar.setAttribute('aria-label', '按状态筛选岗位');
+          const counts = countJobsByCategory(jobs);
+
+          for (const option of JOB_CATEGORY_OPTIONS) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            const isActive = activeCategoryFilter === option.id;
+            btn.className = `zj-category-chip${isActive ? ' is-active' : ''}`;
+            btn.dataset.action = 'filter-category';
+            btn.dataset.category = option.id;
+            btn.dataset.focusKey = `category:${option.id}`;
+            btn.setAttribute('aria-pressed', String(isActive));
+
+            const labelSpan = document.createElement('span');
+            labelSpan.className = 'zj-category-label';
+            labelSpan.textContent = option.label;
+
+            const countSpan = document.createElement('span');
+            countSpan.className = 'zj-category-count';
+            countSpan.textContent = String(counts[option.id]);
+
+            btn.append(labelSpan, countSpan);
+            btn.addEventListener('click', () => {
+              if (activeCategoryFilter === option.id) return;
+              activeCategoryFilter = option.id;
+              renderModules();
+            });
+            categoryBar.append(btn);
+          }
+
+          jobsSection.append(categoryBar);
+        }
+
+        const filteredJobs = filterJobsByCategory(jobs, activeCategoryFilter);
+
+        if (jobs.length > 0 && filteredJobs.length === 0) {
+          const emptyCategory = document.createElement('div');
+          emptyCategory.className = 'zj-empty-board zj-category-empty';
+          const p = document.createElement('p');
+          p.className = 'zj-empty-board-desc';
+          p.textContent = '当前分类暂无岗位';
+          const showAllBtn = document.createElement('button');
+          showAllBtn.type = 'button';
+          showAllBtn.className = 'zj-btn';
+          showAllBtn.dataset.action = 'reset-category-filter';
+          showAllBtn.dataset.focusKey = 'reset-category';
+          showAllBtn.textContent = '查看全部';
+          showAllBtn.addEventListener('click', () => {
+            activeCategoryFilter = 'all';
+            renderModules();
+          });
+          emptyCategory.append(p, showAllBtn);
+          jobsSection.append(emptyCategory);
+        } else if (activeDevice === 'mobile') {
           mobileBoard.update({
             mode: mobileHistoryMode,
             menuContainer: 'sheet',
-            jobs,
+            jobs: filteredJobs,
             callbacks,
             locateTarget: pendingLocateTarget,
           });
           jobsSection.append(mobileBoard.element);
         } else {
           desktopBoard.update({
-            jobs,
+            jobs: filteredJobs,
             callbacks,
             locateTarget: pendingLocateTarget,
           });
@@ -885,6 +980,7 @@ export function createJobBoardApp(
     });
 
     const cardFocus = captureCardFocus(modulesContainer);
+    const focusKey = captureFocusKey(modulesContainer);
     workspaceHost.innerHTML = '';
 
     if (loading) {
@@ -944,6 +1040,11 @@ export function createJobBoardApp(
       workspaceHost.append(modulesContainer);
     }
     restoreCardFocus(modulesContainer, cardFocus);
+    restoreFocusKey(
+      modulesContainer,
+      focusKey,
+      focusKey === 'reset-category' ? '[data-focus-key="category:all"]' : undefined,
+    );
   };
 
   const readBoard = async (): Promise<boolean> => {
@@ -975,7 +1076,7 @@ export function createJobBoardApp(
           sticky: true,
         });
       } else {
-        jobs = jobsRes.value.map(domainJobToCardData);
+        jobs = jobsRes.value.map(domainJobToCardData).reverse();
         if (prefsRes.ok) {
           preferences = prefsRes.value;
           allReadsOk = true;

@@ -51,12 +51,15 @@ import { createStepFormDialog } from '../../src/ui/components/step-form-dialog.t
 import { createDesignBaselineJobs } from '../../src/ui/demo/sample-jobs.ts';
 import {
   buildDeadlineFromInputs,
+  countJobsByCategory,
   deriveUpcomingAgenda,
+  filterJobsByCategory,
   formatJdForDisplay,
   formatTimeValue,
   formatUrlDisplay,
   getCompleteActionLabel,
   getContextualJobActions,
+  getJobCategory,
   getLatestStep,
   resolveEffectiveLayout,
   sanitizeHttpUrl,
@@ -635,7 +638,8 @@ describe('桌面卡与手机双候选交互（1.1、1.2、3.1）', () => {
     const baseline = createDesignBaselineJobs();
     const sorted = sortJobsByStar([...baseline].reverse());
     assert.equal(sorted[0]!.id, 'qinghe');
-    assert.equal(getCompleteActionLabel(getLatestStep(baseline[0]!)), '标记二面已面');
+    assert.equal(sorted[sorted.length - 1]!.id, 'qiyuan');
+    assert.equal(getCompleteActionLabel(getLatestStep(baseline[0]!)), '二面已面');
 
     const completedCalls: Array<{ jobId: string; stepId: string }> = [];
     const desktopEmpty = createDesktopJobBoard({
@@ -866,7 +870,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
 
     assert.deepEqual(
       getContextualJobActions(qinghe).map((a) => a.label),
-      ['标记二面已面'],
+      ['二面已面', '已挂'],
     );
 
     const afterInterviewJob: JobCardData = {
@@ -879,8 +883,9 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     assert.deepEqual(
       getContextualJobActions(afterInterviewJob).map((a) => ({ label: a.label, primary: a.primary })),
       [
-        { label: '收到下轮面试', primary: true },
-        { label: '收到 OC', primary: false },
+        { label: '下轮面试', primary: true },
+        { label: 'OC', primary: false },
+        { label: '已挂', primary: false },
       ],
     );
 
@@ -895,7 +900,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     };
     assert.deepEqual(
       getContextualJobActions(pendingAssess).map((a) => a.label),
-      ['标记笔试已完成'],
+      ['笔试完成', '已挂'],
     );
 
     const offerNoDeadline: JobCardData = {
@@ -909,7 +914,10 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     };
     assert.deepEqual(
       getContextualJobActions(offerNoDeadline).map((a) => ({ kind: a.kind, label: a.label })),
-      [{ kind: 'edit-step', label: '添加答复期限' }],
+      [
+        { kind: 'edit-step', label: '答复期限' },
+        { kind: 'set-result', label: '已挂' },
+      ],
     );
 
     const board = createDesktopJobBoard({
@@ -931,6 +939,14 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     assert.ok(linkCard.querySelector('[data-action="edit-details"].is-supplement-highlight'));
     assert.equal(offerCard.querySelector('.zj-action-hint'), null);
     assert.ok(offerCard.querySelector('[data-action="add-offer-deadline"]'));
+    assert.equal(
+      qingheCard.querySelector('[data-action="set-result-rejected"]')?.textContent,
+      '已挂',
+    );
+    assert.equal(
+      qingheCard.querySelector('[data-action="set-result-rejected"]')?.getAttribute('aria-label'),
+      '已挂 · 青禾科技',
+    );
 
     const moreBtn = qingheCard.querySelector('[data-action="open-more-menu"]')!;
     moreBtn.click();
@@ -939,12 +955,48 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     assert.ok(menu.textContent.includes('进展与节点'));
     assert.ok(menu.textContent.includes('岗位资料'));
     assert.ok(menu.textContent.includes('申请结果'));
-    assert.ok(menu.querySelector('[data-action="other-progress"]'));
+    assert.equal(menu.querySelector('[data-action="other-progress"]')?.textContent, '其他进展');
+    assert.equal(
+      menu.querySelector('[data-action="other-progress"]')?.getAttribute('aria-label'),
+      '登记其他进展',
+    );
     assert.ok(menu.querySelector('[data-action="edit-current-step"]'));
-    assert.ok(menu.querySelector('[data-action="remove-latest-step"]'));
-    assert.ok(menu.querySelector('[data-action="menu-edit-details"]'));
-    assert.ok(menu.querySelector('[data-action="set-result-rejected"]'));
-    assert.ok(menu.querySelector('[data-action="set-result-declined"]'));
+    assert.equal(
+      menu.querySelector('[data-action="remove-latest-step"]')?.textContent,
+      '撤回二面',
+    );
+    assert.equal(
+      menu.querySelector('[data-action="menu-edit-details"]')?.textContent,
+      '编辑资料',
+    );
+    assert.equal(
+      menu.querySelector('[data-action="set-result-rejected"]'),
+      null,
+      '跟进中岗位「更多」菜单不重复展示「已挂」',
+    );
+    assert.equal(
+      menu.querySelector('[data-action="set-result-declined"]')?.textContent,
+      '已拒',
+    );
+    assert.equal(
+      menu.querySelector('[data-action="set-result-declined"]')?.getAttribute('aria-label'),
+      '已拒，我主动拒绝',
+    );
+
+    // 已结束岗位在「更多」菜单中仍保留「已挂」「已拒」「恢复跟进」以便更正
+    const endedBoard = createDesktopJobBoard({
+      jobs: [baseline[1]!],
+      callbacks: {
+        onRequestEditDetails() {},
+        onSetResult() {},
+      },
+    });
+    const endedEl = endedBoard.element as unknown as MockElement;
+    endedEl.querySelector('[data-action="open-more-menu"]')!.click();
+    const endedMenu = endedEl.querySelector('.zj-menu-popover')!;
+    assert.equal(endedMenu.querySelector('[data-action="set-result-rejected"]')?.textContent, '已挂');
+    assert.equal(endedMenu.querySelector('[data-action="set-result-declined"]')?.textContent, '已拒');
+    assert.equal(endedMenu.querySelector('[data-action="clear-result"]')?.textContent, '恢复跟进');
   });
 
   it('日期时间表单保持简洁对齐标签，工作台移除私有站点角标且导航定位来源节点', async () => {
@@ -1709,5 +1761,277 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
       '手机端日历页仍应保留 .zj-schedule-page-head',
     );
     mobileApp.destroy();
+  });
+
+  it('宽桌面侧栏月历固定排在选中日安排之前且不再注入 --zj-agenda-rows 占位', () => {
+    installDomGlobals();
+    const baseline = createDesignBaselineJobs();
+    const calState = createScheduleViewState(new Date(2026, 10, 27));
+    const sidebarCal = createCalendarView(baseline, calState, () => {}, 'sidebar') as unknown as MockElement;
+    assert.deepEqual(
+      sidebarCal.children.map((child) => child.className),
+      ['zj-cal-head', 'zj-cal-grid', 'zj-cal-agenda'],
+      '侧栏月历应按 head -> grid -> agenda 顺序挂载',
+    );
+    const agenda = sidebarCal.querySelector('.zj-cal-agenda')!;
+    assert.equal(agenda.style['--zj-agenda-rows'], undefined);
+  });
+
+  it('列表排序活跃优先与新投递置顶，标记已挂沉底', async () => {
+    installDomGlobals();
+    const activeStar: JobCardData = {
+      id: 'active-star',
+      version: 1,
+      company: '星标活跃',
+      position: '后端',
+      starred: true,
+      result: null,
+      steps: [],
+    };
+    const activeNormalNew: JobCardData = {
+      id: 'active-normal-new',
+      version: 1,
+      company: '普通新岗',
+      position: '前端',
+      starred: false,
+      result: null,
+      steps: [],
+    };
+    const activeNormalOld: JobCardData = {
+      id: 'active-normal-old',
+      version: 1,
+      company: '普通旧岗',
+      position: '算法',
+      starred: false,
+      result: null,
+      steps: [],
+    };
+    const endedStar: JobCardData = {
+      id: 'ended-star',
+      version: 1,
+      company: '星标已挂',
+      position: '测试',
+      starred: true,
+      result: 'rejected',
+      steps: [],
+    };
+    const endedNormal: JobCardData = {
+      id: 'ended-normal',
+      version: 1,
+      company: '普通已拒',
+      position: '运维',
+      starred: false,
+      result: 'declined',
+      steps: [],
+    };
+
+    assert.deepEqual(
+      sortJobsByStar([
+        endedNormal,
+        activeNormalNew,
+        endedStar,
+        activeStar,
+        activeNormalOld,
+      ]).map((j) => j.id),
+      ['active-star', 'active-normal-new', 'active-normal-old', 'ended-star', 'ended-normal'],
+    );
+
+    const mem = createMemoryDomainStore();
+    await mem.store.submitJobCommand({
+      kind: 'create-job',
+      jobId: 'job-a',
+      input: { company: '公司A', position: '岗位A' },
+    });
+
+    const container = new MockElement('div') as unknown as HTMLElement;
+    const app = createJobBoardApp({ container, store: mem.store, forceDevice: 'desktop' });
+    await new Promise((r) => setTimeout(r, 20));
+    const root = container as unknown as MockElement;
+
+    // 新建岗位 B 后，B 应排在 A 之前
+    root.querySelector('.zj-jobs-section [data-action="add-job"]')!.click();
+    const jobForm = root.querySelector('dialog form')!;
+    jobForm.querySelector<MockElement>('[name="company"]')!.value = '公司B';
+    jobForm.querySelector<MockElement>('[name="position"]')!.value = '岗位B';
+    jobForm.dispatch('submit');
+    await new Promise((r) => setTimeout(r, 20));
+
+    let cards = root.querySelectorAll('.zj-desktop-card');
+    assert.deepEqual(
+      cards.map((c) => c.dataset.jobId),
+      [app.getJobs()[0]!.id, 'job-a'],
+      '新建岗位 B 应出现在岗位 A 上方',
+    );
+    const jobBId = app.getJobs()[0]!.id;
+
+    // 标记岗位 B 为「已挂」后，B 自动沉底至岗位 A 下方
+    root.querySelector(`[data-job-id="${jobBId}"] [data-action="set-result-rejected"]`)!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    cards = root.querySelectorAll('.zj-desktop-card');
+    assert.deepEqual(
+      cards.map((c) => c.dataset.jobId),
+      ['job-a', jobBId],
+      '已挂岗位 B 应沉底到活跃岗位 A 之后',
+    );
+    app.destroy();
+  });
+
+  it('粗粒度 5 类自动分类筛选、计数、空分类提示、焦点保持与日程跨分类跳转', async () => {
+    installDomGlobals();
+    const mem = createMemoryDomainStore();
+    await mem.store.submitJobCommand({
+      kind: 'create-job',
+      jobId: 'cat-apply',
+      input: { company: '投递公司', position: '后端' },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'create-job',
+      jobId: 'cat-assess',
+      input: { company: '笔试公司', position: '前端' },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'log-step',
+      jobId: 'cat-assess',
+      expectedVersion: 1,
+      nodeId: 'cat-assess-s1',
+      step: { kind: 'assessment' },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'create-job',
+      jobId: 'cat-interview',
+      input: { company: '面试公司', position: '全栈' },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'log-step',
+      jobId: 'cat-interview',
+      expectedVersion: 1,
+      nodeId: 'cat-interview-s1',
+      step: { kind: 'interview', round: '二面', scheduledAt: { precision: 'date', date: '2026-11-28' } },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'create-job',
+      jobId: 'cat-offer',
+      input: { company: '录用公司', position: '架构' },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'log-step',
+      jobId: 'cat-offer',
+      expectedVersion: 1,
+      nodeId: 'cat-offer-s1',
+      step: { kind: 'offer', replyDeadline: { precision: 'date', date: '2026-11-29' } },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'create-job',
+      jobId: 'cat-ended',
+      input: { company: '结束公司', position: '测试' },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'log-step',
+      jobId: 'cat-ended',
+      expectedVersion: 1,
+      nodeId: 'cat-ended-s1',
+      step: { kind: 'interview', round: '一面' },
+    });
+    await mem.store.submitJobCommand({
+      kind: 'record-outcome',
+      jobId: 'cat-ended',
+      expectedVersion: 2,
+      status: 'closedByEmployer',
+    });
+
+    const sampleCards = (await mem.store.listJobs());
+    assert.equal(sampleCards.ok, true);
+    if (sampleCards.ok) {
+      assert.equal(getJobCategory({ id: '1', version: 1, company: 'a', position: 'b', starred: false, result: null, steps: [] }), 'applying');
+      assert.equal(getJobCategory({ id: '2', version: 1, company: 'a', position: 'b', starred: false, result: null, steps: [{ id: 's', kind: 'assessment', completed: false }] }), 'interviewing');
+      assert.equal(getJobCategory({ id: '3', version: 1, company: 'a', position: 'b', starred: false, result: null, steps: [{ id: 's', kind: 'interview', roundLabel: '一面', status: 'completed' }] }), 'interviewing');
+      assert.equal(getJobCategory({ id: '4', version: 1, company: 'a', position: 'b', starred: false, result: null, steps: [{ id: 's', kind: 'oc' }] }), 'offer');
+      assert.equal(getJobCategory({ id: '5', version: 1, company: 'a', position: 'b', starred: false, result: 'declined', steps: [{ id: 's', kind: 'written_offer' }] }), 'ended');
+      const testList: JobCardData[] = [
+        { id: '1', version: 1, company: 'a', position: 'b', starred: false, result: null, steps: [] },
+        { id: '2', version: 1, company: 'a', position: 'b', starred: false, result: null, steps: [{ id: 's', kind: 'assessment', completed: true }] },
+        { id: '3', version: 1, company: 'a', position: 'b', starred: false, result: null, steps: [{ id: 's', kind: 'written_offer' }] },
+      ];
+      assert.equal(filterJobsByCategory(testList, 'interviewing').length, 1);
+      assert.deepEqual(countJobsByCategory(testList), {
+        all: 3,
+        applying: 1,
+        interviewing: 1,
+        offer: 1,
+        ended: 0,
+      });
+    }
+
+    const container = new MockElement('div') as unknown as HTMLElement;
+    const app = createJobBoardApp({
+      container,
+      store: mem.store,
+      forceDevice: 'desktop',
+      scheduleToday: new Date(2026, 10, 29, 12, 0, 0),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const root = container as unknown as MockElement;
+
+    const categoryBar = root.querySelector('.zj-category-bar')!;
+    assert.ok(categoryBar);
+    const chips = categoryBar.querySelectorAll('.zj-category-chip');
+    assert.deepEqual(
+      chips.map((c) => c.textContent),
+      ['全部5', '投递中1', '面试中2', 'Offer1', '已结束1'],
+    );
+
+    const interviewingChip = categoryBar.querySelector('[data-category="interviewing"]')!;
+    interviewingChip.focus();
+    interviewingChip.click();
+    assert.deepEqual(
+      root.querySelectorAll('.zj-desktop-card').map((c) => c.dataset.jobId),
+      ['cat-interview', 'cat-assess'],
+      '面试中分类应包含笔试与面试两份岗位（新投递在前）',
+    );
+    assert.equal(
+      (document as unknown as { activeElement: MockElement }).activeElement.dataset.focusKey,
+      'category:interviewing',
+      '切换分类后应保留焦点在对应标签上',
+    );
+
+    // 从月历点击 Offer 岗位安排时，自动切回「全部」并高亮定位
+    const offerCalBtn = root.querySelector('.zj-workspace-calendar [data-action="locate-schedule-event"][data-job-id="cat-offer"]')!;
+    offerCalBtn.click();
+    assert.equal(
+      root.querySelector('[data-category="all"]')!.getAttribute('aria-pressed'),
+      'true',
+      '跨分类定位后筛选应自动切回全部',
+    );
+    assert.equal(root.querySelectorAll('.zj-desktop-card').length, 5);
+    assert.equal(root.querySelector('[data-job-id="cat-offer"]')?.dataset.located, 'true');
+
+    // 空分类提示与「查看全部」按钮
+    const memEmptyOffer = createMemoryDomainStore();
+    await memEmptyOffer.store.submitJobCommand({
+      kind: 'create-job',
+      jobId: 'only-apply',
+      input: { company: '仅投递', position: '研发' },
+    });
+    const containerEmpty = new MockElement('div') as unknown as HTMLElement;
+    const appEmpty = createJobBoardApp({
+      container: containerEmpty,
+      store: memEmptyOffer.store,
+      forceDevice: 'desktop',
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const rootEmpty = containerEmpty as unknown as MockElement;
+    rootEmpty.querySelector('[data-category="offer"]')!.click();
+    const emptyCat = rootEmpty.querySelector('.zj-category-empty')!;
+    assert.ok(emptyCat.textContent.includes('当前分类暂无岗位'));
+    const resetBtn = emptyCat.querySelector('[data-action="reset-category-filter"]')!;
+    resetBtn.focus();
+    resetBtn.click();
+    assert.equal(rootEmpty.querySelector('[data-category="all"]')!.getAttribute('aria-pressed'), 'true');
+    assert.equal(
+      (document as unknown as { activeElement: MockElement }).activeElement.dataset.focusKey,
+      'category:all',
+    );
+    appEmpty.destroy();
+    app.destroy();
   });
 });

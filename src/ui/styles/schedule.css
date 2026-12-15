@@ -329,19 +329,8 @@
 }
 
 .zj-calendar-view.is-sidebar .zj-cal-agenda {
-  border-top: 0;
-  padding: 0 0 18px;
-  border-bottom: 1px solid var(--zj-line);
-  /* 按整行预留安排区域，切换日期时保持月历的位置。 */
-  grid-template-rows: auto calc(min(var(--zj-agenda-rows), var(--visible-events, 4)) * var(--event-height));
-}
-
-@media (max-height: 839px) {
-  .zj-calendar-view.is-sidebar { --visible-events: 3; }
-}
-
-@media (max-height: 759px) {
-  .zj-calendar-view.is-sidebar { --visible-events: 2; }
+  border-top: 1px solid var(--zj-line);
+  padding-top: 18px;
 }
 
 .zj-cal-agenda-empty {
@@ -349,11 +338,6 @@
   padding-top: 10px;
   font-size: 13px;
   color: var(--zj-muted);
-}
-
-.zj-calendar-view.is-sidebar .zj-cal-agenda-list {
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .zj-schedule-event-btn {

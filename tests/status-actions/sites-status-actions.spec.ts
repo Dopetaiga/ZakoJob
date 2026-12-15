@@ -83,7 +83,7 @@ describe('5.3 正式工作台状态推进（Sites 腿）', () => {
 
       // 2. 状态按钮提交遇丢响应：同样未确认，整页刷新读回恰好一次
       board.dropNextCommandResponse();
-      await pressAndSettle(page, card.getByRole('button', { name: /^已投递$/ }), {
+      await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^已投递$/ }), {
         tone: 'unknown',
       });
       await page.waitForTimeout(300);
@@ -96,14 +96,14 @@ describe('5.3 正式工作台状态推进（Sites 腿）', () => {
       const cardAfter = desktopCard(page, '溯源数据');
       const savedBanner = await pressAndSettle(
         page,
-        cardAfter.getByRole('button', { name: /^收到面试$/ }),
+        cardAfter.locator('button.zj-card-action-btn', { hasText: /^面试$/ }),
       );
       assert.ok((await savedBanner.textContent())?.includes('站点已确认'));
       assert.equal(board.commandRequestCount(), 3);
       assert.equal(await board.countJobsInD1(), 1);
 
-      // 本轮待面试 → 一面已面，之后才有「收到下轮面试」入口
-      await pressAndSettle(page, cardAfter.getByRole('button', { name: /^标记一面已面$/ }));
+      // 本轮待面试 → 一面已面，之后才有「下轮面试」入口
+      await pressAndSettle(page, cardAfter.locator('button.zj-card-action-btn', { hasText: /^一面已面$/ }));
       assert.equal(board.commandRequestCount(), 4);
 
       // 4. 过时撤回：另一端已新增二面，本端用旧版本撤回 → 真实 Worker 拒绝
@@ -114,7 +114,7 @@ describe('5.3 正式工作台状态推进（Sites 腿）', () => {
       const cardB = desktopCard(tabB, '溯源数据');
       await stepTitle(cardB, '一面').waitFor({ timeout: 8_000 });
 
-      await pressAndSettle(page, cardAfter.getByRole('button', { name: /^收到下轮面试$/ }));
+      await pressAndSettle(page, cardAfter.locator('button.zj-card-action-btn', { hasText: /^下轮面试$/ }));
       await stepTitle(cardAfter, '二面').waitFor({ timeout: 8_000 });
 
       const requestsBeforeConflict = board.commandRequestCount();

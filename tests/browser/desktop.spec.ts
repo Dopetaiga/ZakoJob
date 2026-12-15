@@ -25,11 +25,11 @@ test.describe('1.2 桌面工作台', () => {
   });
 
   test('宽屏 1440：四份样本按星标排序、横向节点与时间字重', async ({ page }) => {
-    // 四份设计基底样本齐全
+    // 四份设计基底样本齐全（跟进中在前且星标优先，已结束栖原软件沉底）
     const cardIds = await page.locator('#demo-app .zj-desktop-card').evaluateAll(
       (cards) => cards.map((c) => (c as HTMLElement).dataset.jobId),
     );
-    expect(cardIds).toEqual(['qinghe', 'qiyuan', 'shiguang', 'link-42']);
+    expect(cardIds).toEqual(['qinghe', 'shiguang', 'link-42', 'qiyuan']);
 
     // 星标岗位排最前，星标按钮为按下状态
     const firstStar = page

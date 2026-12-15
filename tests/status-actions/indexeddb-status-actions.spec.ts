@@ -65,8 +65,8 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
       await card.getByRole('button', { name: /星标/ }).click();
       await card.getByRole('button', { name: /取消星标/ }).waitFor({ timeout: 8_000 });
 
-      // 设计表：收藏，尚无节点 → 已投递；次要入口「其他进展」可用（收藏后直接登记二面）
-      await expectStatusButtons(card, ['已投递'], '仅链接收藏卡');
+      // 设计表：收藏，尚无节点 → 已投递、已挂；次要入口「其他进展」可用（收藏后直接登记二面）
+      await expectStatusButtons(card, ['已投递', '已挂'], '仅链接收藏卡');
       const panel = await openOtherProgress(page);
       assert.equal(
         await panel.getByLabel('公司').count(),
@@ -120,11 +120,11 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
 
         const card = mobileCard(page, '回看科技');
         await card.waitFor();
-        await pressAndSettle(page, card.getByRole('button', { name: /^已投递$/ }));
-        await pressAndSettle(page, card.getByRole('button', { name: /^收到面试$/ }));
-        await pressAndSettle(page, card.getByRole('button', { name: /^标记一面已面$/ }));
-        await pressAndSettle(page, card.getByRole('button', { name: /^收到下轮面试$/ }));
-        await expectStatusButtons(card, ['标记二面已面'], `窄屏${width} 二面待面试`);
+        await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^已投递$/ }));
+        await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^面试$/ }));
+        await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^一面已面$/ }));
+        await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^下轮面试$/ }));
+        await expectStatusButtons(card, ['二面已面', '已挂'], `窄屏${width} 二面待面试`);
 
         // 手机需要选择或填写时使用贴底面板（原生 .zj-dialog 移动端样式）：
         // 面板真实底边贴视口底边、完整落在视口内，且控件可操作
@@ -157,7 +157,7 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
           const scrolled = await scrollTimelineToEarliest(card);
           assert.notEqual(scrolled, 0, `窄屏${width} 可滚动时间线应能滑到最早`);
         }
-        await pressAndSettle(page, card.getByRole('button', { name: /^标记二面已面$/ }));
+        await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^二面已面$/ }));
         assert.deepEqual(
           await stepTitles(card),
           ['已投递', '一面 · 已面', '二面 · 已面'],
@@ -200,9 +200,9 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
       await jobDialog.getByRole('button', { name: '添加' }).click();
       const cardA = desktopCard(pageA, '冲突科技');
       await cardA.waitFor();
-      await pressAndSettle(pageA, cardA.getByRole('button', { name: /^已投递$/ }));
-      await pressAndSettle(pageA, cardA.getByRole('button', { name: /^收到面试$/ }));
-      await pressAndSettle(pageA, cardA.getByRole('button', { name: /^标记一面已面$/ }));
+      await pressAndSettle(pageA, cardA.locator('button.zj-card-action-btn', { hasText: /^已投递$/ }));
+      await pressAndSettle(pageA, cardA.locator('button.zj-card-action-btn', { hasText: /^面试$/ }));
+      await pressAndSettle(pageA, cardA.locator('button.zj-card-action-btn', { hasText: /^一面已面$/ }));
 
       // Tab B 同一上下文读到相同看板（二面）
       const tabB = await context.newPage();
@@ -213,7 +213,7 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
       await stepTitle(cardB, '一面').waitFor({ timeout: 8_000 });
 
       // Tab A 新增二面（版本推进）
-      await pressAndSettle(pageA, cardA.getByRole('button', { name: /^收到下轮面试$/ }));
+      await pressAndSettle(pageA, cardA.locator('button.zj-card-action-btn', { hasText: /^下轮面试$/ }));
       await stepTitle(cardA, '二面').waitFor({ timeout: 8_000 });
 
       // Tab B 用旧版本撤回 → 冲突提示，不自动执行
@@ -247,7 +247,7 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
       await offlineDialog.getByRole('button', { name: '添加' }).click();
       const offlineCard = desktopCard(pageA, '离线科技');
       await offlineCard.waitFor({ timeout: 8_000 });
-      await pressAndSettle(pageA, offlineCard.getByRole('button', { name: /^已投递$/ }));
+      await pressAndSettle(pageA, offlineCard.locator('button.zj-card-action-btn', { hasText: /^已投递$/ }));
       assert.ok(
         (await stepTitles(offlineCard)).includes('已投递'),
         '离线本地事务完成后节点应已登记',

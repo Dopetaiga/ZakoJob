@@ -10,6 +10,13 @@ export type { BoardLayout, BoardModuleId, BoardPreferences, PreferenceScope, Dea
 
 export type ApplicationResult = 'rejected' | 'declined';
 
+export type JobCategoryFilter =
+  | 'all'
+  | 'applying'
+  | 'interviewing'
+  | 'offer'
+  | 'ended';
+
 export interface StepTimeValue {
   precision: 'date' | 'datetime';
   date: string;
@@ -109,6 +116,14 @@ export type ContextualQuickAction =
       label: string;
       input: AddStepInput;
       primary: boolean;
+    }
+  | {
+      kind: 'set-result';
+      actionId: 'set-result-rejected';
+      result: 'rejected';
+      label: '已挂';
+      primary: false;
+      danger: true;
     }
   | {
       kind: 'correct-result';

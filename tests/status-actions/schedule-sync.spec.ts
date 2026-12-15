@@ -261,10 +261,9 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
         0,
       );
 
-      // 返回岗位：结束「云起实验室」申请后从日历移出、恢复跟进后回到日历
+      // 返回岗位：经卡面快捷「已挂」结束「云起实验室」申请后从日历移出、恢复跟进后回到日历
       await page.locator('.zj-view-nav [data-action="switch-view"][data-page="board"]').click();
-      const menuB = await openMoreMenu(cardB, page);
-      await menuB.locator('[data-action="set-result-rejected"]').click();
+      await cardB.locator('[data-action="set-result-rejected"]').click();
       await waitSaved(page);
 
       if (day1Month !== todayMonth) {
@@ -322,8 +321,8 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
       await dialogA.getByRole('button', { name: '保存修改' }).click();
       await waitSaved(page);
 
-      // Tab B 持旧版本提交「标记一面已面」-> 触发版本冲突
-      await cardB.getByRole('button', { name: '标记一面已面' }).click();
+      // Tab B 持旧版本提交「一面已面」-> 触发版本冲突
+      await cardB.locator('button.zj-card-action-btn', { hasText: /^一面已面$/ }).click();
       const conflictBanner = tabB.locator('.zj-feedback-banner[data-tone="conflict"]');
       await conflictBanner.waitFor({ timeout: WAIT });
 
