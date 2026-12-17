@@ -43,6 +43,7 @@ const worker = {
       : undefined;
     const options: BoardRequestOptions = {
       ownerUserId: env.OWNER_USER_ID,
+      agentApiToken: env.AGENT_API_TOKEN,
       ...(faults ? { faults } : {}),
     };
 

@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import {
+  consumePrefillFromLocation,
+  encodePrefill,
+  parsePrefill,
+  parsePrefillHash,
+  removePrefillFromHash,
+  type CreateJobPrefill,
+  type LogStepPrefill,
+} from '../../src/ui/prefill.ts';
+
+function rawBase64Url(value: string): string {
+  return btoa(unescape(encodeURIComponent(value)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+describe('Agent 邮件预填载荷', () => {
+  it('编码并解析 Unicode 新建岗位字段', () => {
+    const payload: CreateJobPrefill = {
+      mode: 'create-job',
+      url: 'https://jobs.example.com/frontend',
+      company: '青禾科技',
+      position: '前端工程师',
+      location: '上海',
+      salary: '30k',
+      jd: '熟悉 TypeScript',
+    };
+    const parsed = parsePrefill(encodePrefill(payload));
+    assert.deepEqual(parsed, payload);
+  });
+
+  it('解析面试登记并保留仅日期精度', () => {
+    const payload: LogStepPrefill = {
+      mode: 'log-step',
+      jobId: 'job-42',
+      step: { kind: 'interview', roundLabel: '二面', date: '2026-12-17' },
+    };
+    const parsed = parsePrefill(encodePrefill(payload));
+    assert.deepEqual(parsed, payload);
+    assert.equal(parsed?.mode === 'log-step' ? parsed.step.time : 'unexpected', undefined);
+  });
+
+  it('拒绝非法 JSON、非法模式、超长字符串和超大载荷', () => {
+    assert.equal(parsePrefill('not-json'), null);
+    assert.equal(parsePrefill(rawBase64Url('{"mode":"delete-everything"}')), null);
+    assert.equal(
+      parsePrefill(rawBase64Url(JSON.stringify({ mode: 'create-job', company: '青禾', position: '开发', ownerUserId: 'untrusted' }))),
+      null,
+    );
+    assert.equal(
+      parsePrefill(rawBase64Url(JSON.stringify({ mode: 'create-job', company: 'x'.repeat(257), position: '开发' }))),
+      null,
+    );
+    assert.equal(parsePrefill('A'.repeat(32_769)), null);
+  });
+
+  it('拒绝非 HTTP(S) 招聘地址与不合法时间字段', () => {
+    assert.equal(
+      parsePrefill(rawBase64Url(JSON.stringify({ mode: 'create-job', url: 'javascript:alert(1)' }))),
+      null,
+    );
+    assert.equal(
+      parsePrefill(rawBase64Url(JSON.stringify({
+        mode: 'log-step',
+        jobId: 'job-42',
+        step: { kind: 'interview', roundLabel: '二面', time: '12:00' },
+      }))),
+      null,
+    );
+    assert.equal(
+      parsePrefill(rawBase64Url(JSON.stringify({
+        mode: 'log-step',
+        jobId: 'job-42',
+        step: { kind: 'interview', roundLabel: '二面', date: '2026-02-30' },
+      }))),
+      null,
+    );
+  });
+
+  it('从 hash 解析预填并只移除 prefill 片段', () => {
+    const payload = encodePrefill({
+      mode: 'create-job',
+      company: '青禾科技',
+      position: '后端工程师',
+    });
+    assert.equal(parsePrefillHash(`#tab=board&prefill=${payload}`)?.mode, 'create-job');
+    assert.equal(removePrefillFromHash(`#tab=board&prefill=${payload}`), '#tab=board');
+    assert.equal(removePrefillFromHash(`#prefill=${payload}`), '');
+  });
+
+  it('消费后立即清理地址栏，非法载荷也只清理一次', () => {
+    const payload = encodePrefill({ mode: 'create-job', company: '青禾', position: '工程师' });
+    const replacements: string[] = [];
+    const location = { href: `https://board.example/app?theme=warm#prefill=${payload}`, hash: `#prefill=${payload}` };
+    const history = {
+      replaceState(_data: unknown, _unused: string, url?: string | URL | null) {
+        replacements.push(String(url));
+      },
+    };
+
+    assert.equal(consumePrefillFromLocation(location, history)?.mode, 'create-job');
+    assert.deepEqual(replacements, ['/app?theme=warm']);
+
+    const invalidLocation = { href: 'https://board.example/#prefill=invalid', hash: '#prefill=invalid' };
+    assert.equal(consumePrefillFromLocation(invalidLocation, history), null);
+    assert.deepEqual(replacements, ['/app?theme=warm', '/']);
+  });
+});

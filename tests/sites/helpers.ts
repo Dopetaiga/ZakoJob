@@ -67,6 +67,7 @@ export interface BoardInstance {
 export async function createBoardInstance(options: {
   name: string;
   ownerId: string;
+  agentToken?: string;
 }): Promise<BoardInstance> {
   const scriptPath = await buildTestWorker();
   const mf = new Miniflare({
@@ -76,7 +77,10 @@ export async function createBoardInstance(options: {
     cf: false,
     d1Databases: { DB: `board-${options.name}` },
     d1Persist: path.join(tmpDir, 'd1', options.name),
-    bindings: { OWNER_USER_ID: options.ownerId },
+    bindings: {
+      OWNER_USER_ID: options.ownerId,
+      ...(options.agentToken ? { AGENT_API_TOKEN: options.agentToken } : {}),
+    },
   });
   const ready = await mf.ready;
   return {

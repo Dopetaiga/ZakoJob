@@ -62,11 +62,19 @@ export {
   type FeedbackState,
   type FeedbackTone,
 } from './components/feedback-banner.ts';
+export { createJobBoardApp, type JobBoardAppHandle, type JobBoardAppOptions } from './workspace/app.ts';
 export {
-  createJobBoardApp,
-  type JobBoardAppHandle,
-  type JobBoardAppOptions,
-} from './workspace/app.ts';
+  consumePrefillFromLocation,
+  encodePrefill,
+  normalizePrefillMatch,
+  parsePrefill,
+  parsePrefillHash,
+  removePrefillFromHash,
+  type CreateJobPrefill,
+  type LogStepPrefill,
+  type PrefillPayload,
+  type PrefillStep,
+} from './prefill.ts';
 export {
   createCalendarView,
   createScheduleTimelineView,

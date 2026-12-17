@@ -13,6 +13,7 @@ const worker = {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const result = await handleBoardRequest(request, env.DB, {
       ownerUserId: env.OWNER_USER_ID,
+      agentApiToken: env.AGENT_API_TOKEN,
     });
     if (result.handled) {
       return result.response;

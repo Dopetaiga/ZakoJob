@@ -42,6 +42,8 @@ npm run build:sites
 3. 用 `deploy_private_site_version` 重新部署刚保存的版本，让环境变量生效。
 4. 登录后打开 `/api/board/jobs`。新站返回 `{"jobs":[]}` 即可开始使用。
 
+如需外部邮件 Agent 直接读取和登记岗位，可在 Sites 部署环境另行设置 `AGENT_API_TOKEN`，随后重新部署使配置生效。使用高熵随机值，并仅保存在部署平台的环境变量管理器与受信任的 Agent Secret 存储中；不要写入 `.env`、源码、仓库 Issue、邮件或 URL。接口只开放岗位读取与标准岗位命令，不提供偏好或备份访问。详见[多 Agent 邮件同步剧本](agent-mail-sync.md)。
+
 如果要从本地版迁入数据，先[导入备份](../README.md#备份与迁移)，再添加新岗位。可以在电脑上给一个岗位加星，然后在手机上刷新同一站点，确认星标出现。
 
 ## 更新已有站点
@@ -81,3 +83,5 @@ npm run sites:sync -- --target <你的部署副本路径>
 | 401 | 当前请求缺少登录身份。先登录私有站点，再打开 `/api/session`。 |
 | 403 | 核对当前账号在本站的 `userId` 与 `OWNER_USER_ID` 是否一致。写入请求还需来自本站。 |
 | 503 | 检查部署环境是否已设置 `OWNER_USER_ID`，以及修改后是否重新部署。 |
+
+Agent API 另有独立配置错误：`503 AGENT_API_NOT_CONFIGURED` 表示缺少 `AGENT_API_TOKEN`；`401 AGENT_UNAUTHORIZED` 表示 Bearer Token 缺失或不匹配。设置或轮换 Token 后都需要重新部署。

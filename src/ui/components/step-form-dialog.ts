@@ -11,6 +11,7 @@ import {
   splitStepTimeForInput,
 } from '../format.ts';
 import { createIcon } from '../icons.ts';
+import type { PrefillStep } from '../prefill.ts';
 import type { AddStepInput, JobCardData, JobStep } from '../types.ts';
 
 export interface StepWithdrawPayload {
@@ -47,6 +48,12 @@ export interface StepFormDialogHandle {
   dialog: HTMLDialogElement;
   openCreate: (
     job: JobCardData,
+    trigger?: HTMLElement | null,
+    fallbackFocus?: (() => HTMLElement | null) | null,
+  ) => void;
+  openCreatePrefilled: (
+    job: JobCardData,
+    prefill: PrefillStep,
     trigger?: HTMLElement | null,
     fallbackFocus?: (() => HTMLElement | null) | null,
   ) => void;
@@ -432,6 +439,38 @@ export function createStepFormDialog(
       interviewStatusSelect.value = 'pending';
       titleEl.textContent = `其他进展 · ${getJobDisplayName(job)}`;
       contextBanner.hidden = true;
+      showError('');
+      syncVisibility();
+      setSubmitting(false);
+      if (!dialog.open) dialog.showModal();
+      kindSelect.focus({ preventScroll: true });
+    },
+    openCreatePrefilled(job, prefill, trigger, fallbackFocus) {
+      mode = 'create';
+      boundJobId = job.id;
+      boundExpectedVersion = job.version;
+      boundNodeId = newId('node');
+      boundIsLatest = false;
+      boundEditable = true;
+      boundStepPrimary = '';
+      lastTrigger = trigger ?? null;
+      lastFallbackFocus = fallbackFocus ?? null;
+      form.reset();
+      kindSelect.value = prefill.kind === 'written_offer' ? 'written_offer' : prefill.kind;
+      if (prefill.roundLabel) {
+        if (PRESET_ROUNDS.includes(prefill.roundLabel)) {
+          roundSelect.value = prefill.roundLabel;
+        } else {
+          roundSelect.value = '__custom__';
+          customRoundInput.value = prefill.roundLabel;
+        }
+      }
+      if (prefill.date) dateInput.value = prefill.date;
+      if (prefill.time) clockInput.value = prefill.time;
+      interviewStatusSelect.value = 'pending';
+      titleEl.textContent = `核对进展 · ${getJobDisplayName(job)}`;
+      contextBanner.textContent = '请核对邮件提取的进展与时间，再确认登记。';
+      contextBanner.hidden = false;
       showError('');
       syncVisibility();
       setSubmitting(false);

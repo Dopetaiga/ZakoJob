@@ -19,6 +19,7 @@ import {
   SYNC_FILES,
   parseCliArgs,
   prepareSitesRelease,
+  isSchemaSensitivePath,
 } from '../../scripts/prepare-sites-release.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -498,6 +499,16 @@ describe('prepareSitesRelease', () => {
     assert.equal(json.backupRequired, false);
     assert.deepEqual(json.changedFiles, []);
     assert.equal(stdout.includes('secret-cli-id'), false);
+  });
+
+  it('新建的 Agent Worker 与 UI 源码由现有白名单同步，Worker 仍触发备份提示', async () => {
+    assert.ok(SYNC_DIRECTORIES.includes('worker'));
+    assert.ok(SYNC_DIRECTORIES.includes('src'));
+    assert.equal(isSchemaSensitivePath('worker/routes.ts'), true);
+    assert.equal(isSchemaSensitivePath('src/ui/prefill.ts'), false);
+    assert.equal(isSchemaSensitivePath('docs/agent-mail-sync.md'), false);
+    assert.equal(await exists(path.join(REPO_ROOT, 'worker/routes.ts')), true);
+    assert.equal(await exists(path.join(REPO_ROOT, 'src/ui/prefill.ts')), true);
   });
 
   it('主仓库白名单目录与关键构建输入文件均真实存在', async () => {

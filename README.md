@@ -6,14 +6,14 @@
 
 扎口Job 是一款个人求职看板。按岗位记录投递和面试进展，在同一张日历上查看面试时间、笔试截止日和 Offer 答复期限。
 
-默认在浏览器本地保存数据，零配置、无需注册。直接把本仓库发给 **Codex、Muse、Gemini、Antigravity、ZCode** 等任意 AI Agent，回答 1~2 个问题就能帮你本地启动、部署静态站点或自动更新（见[多 Agent 问答部署剧本](docs/agent-setup.md)）；想在手机和电脑上共用一份实时看板，也可[部署私有站点](docs/sites.md)。
+默认在浏览器本地保存数据，零配置、无需注册。直接把本仓库发给 **Codex、Muse、Gemini、Antigravity、ZCode** 等任意 AI Agent，回答 1~2 个问题就能帮你本地启动、部署静态站点或自动更新（见[多 Agent 问答部署剧本](docs/agent-setup.md)）；想在手机和电脑上共用一份实时看板，也可[部署私有站点](docs/sites.md)。希望从招聘邮件自动登记进展，可阅读[多 Agent 邮件同步剧本](docs/agent-mail-sync.md)。私有站点 Agent API 需要在部署环境单独配置 `AGENT_API_TOKEN`；请勿将 Token 写入仓库或发到公开链接。
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/board-mobile.png">
   <img src="docs/images/board-desktop.png" alt="扎口Job 看板按公司列出岗位进展，青禾科技的二面排在周五 15:00。">
 </picture>
 
-[交给 Agent 部署](#交给-ai-agent-部署或更新) · [桌面截图](docs/images/board-desktop.png) · [手机截图](docs/images/board-mobile.png) · [本地运行](#本地运行) · [备份与迁移](#备份与迁移)
+[交给 Agent 部署](#交给-ai-agent-部署或更新) · [桌面截图](docs/images/board-desktop.png) · [手机截图](docs/images/board-mobile.png) · [本地运行](#本地运行) · [备份与迁移](#备份与迁移) · [邮件自动化](docs/agent-mail-sync.md)
 
 ## 从收藏到二面
 

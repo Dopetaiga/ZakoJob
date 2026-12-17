@@ -69,6 +69,7 @@ import {
 } from '../../src/ui/format.ts';
 import type { JobCardData } from '../../src/ui/types.ts';
 import { createJobBoardApp } from '../../src/ui/workspace/app.ts';
+import { encodePrefill } from '../../src/ui/prefill.ts';
 import {
   createScheduleNavBar,
   locateJobAndStep,
@@ -369,6 +370,22 @@ function installDomGlobals(): void {
     },
     CSS: { escape: (s: string) => s },
   });
+}
+
+function installPrefillLocation(encoded: string): string[] {
+  const replacements: string[] = [];
+  const win = (globalThis as unknown as { window: Record<string, unknown> }).window;
+  const hash = `#prefill=${encoded}`;
+  win.location = {
+    href: `https://board.example/app?theme=warm${hash}`,
+    hash,
+  };
+  win.history = {
+    replaceState(_data: unknown, _unused: string, url?: string | URL | null) {
+      replacements.push(String(url));
+    },
+  };
+  return replacements;
 }
 
 function createMemoryDomainStore(): {
@@ -766,6 +783,145 @@ describe('正式工作台接入真实 JobBoardStore（1.3–4.4）', () => {
     jobsToggle.dispatch('change');
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(root.querySelector('.zj-jobs-section .zj-section-heading [data-action="add-job"]'));
+  });
+});
+
+describe('邮件预填进入正式工作台', () => {
+  it('新建岗位预填只填表，不自动保存，确认后提交单条建档命令', async () => {
+    installDomGlobals();
+    const encoded = encodePrefill({
+      mode: 'create-job',
+      url: 'https://jobs.example.com/role/42',
+      company: '青禾科技',
+      position: '平台工程师',
+      location: '上海',
+      salary: '30k',
+      jd: '负责平台服务开发',
+    });
+    const replacements = installPrefillLocation(encoded);
+    const mem = createMemoryDomainStore();
+    const container = new MockElement('div') as unknown as HTMLElement;
+    const app = createJobBoardApp({ container, store: mem.store, forceDevice: 'desktop' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const root = container as unknown as MockElement;
+    const dialog = root.querySelector('dialog')!;
+    const form = dialog.querySelector('form')!;
+    assert.equal(dialog.open, true);
+    assert.deepEqual(replacements, ['/app?theme=warm']);
+    assert.equal(form.querySelector<MockElement>('[name="url"]')!.value, 'https://jobs.example.com/role/42');
+    assert.equal(form.querySelector<MockElement>('[name="company"]')!.value, '青禾科技');
+    assert.equal(form.querySelector<MockElement>('[name="position"]')!.value, '平台工程师');
+    assert.equal(form.querySelector<MockElement>('[name="location"]')!.value, '上海');
+    assert.equal(form.querySelector<MockElement>('[name="salary"]')!.value, '30k');
+    assert.equal(form.querySelector<MockElement>('[name="jd"]')!.value, '负责平台服务开发');
+    assert.equal(mem.commands.length, 0, '打开预填表单不应写入');
+
+    form.dispatch('submit');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(mem.commands.length, 1);
+    assert.equal(mem.commands[0]?.kind, 'create-job');
+    assert.equal(app.getJobs()[0]?.company, '青禾科技');
+    app.destroy();
+  });
+
+  it('按规范化公司与职位唯一匹配岗位，预填日期型进展并保留日期精度', async () => {
+    installDomGlobals();
+    const mem = createMemoryDomainStore();
+    await mem.store.submitJobCommand({
+      kind: 'create-job',
+      jobId: 'prefill-match-job',
+      input: { company: '青禾科技', position: '后端工程师' },
+    });
+    const before = mem.commands.length;
+    const encoded = encodePrefill({
+      mode: 'log-step',
+      company: ' 青禾科技 ',
+      position: '后端工程师',
+      step: { kind: 'interview', roundLabel: '二面', date: '2026-12-17' },
+    });
+    const replacements = installPrefillLocation(encoded);
+    const container = new MockElement('div') as unknown as HTMLElement;
+    const app = createJobBoardApp({ container, store: mem.store, forceDevice: 'mobile' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const root = container as unknown as MockElement;
+    const stepDialog = root.querySelectorAll('dialog')[1]!;
+    const form = stepDialog.querySelector('form')!;
+    assert.equal(stepDialog.open, true);
+    assert.deepEqual(replacements, ['/app?theme=warm']);
+    assert.equal(form.querySelector<MockElement>('[name="kind"]')!.value, 'interview');
+    assert.equal(form.querySelector<MockElement>('[name="roundPreset"]')!.value, '二面');
+    assert.equal(form.querySelector<MockElement>('[name="date"]')!.value, '2026-12-17');
+    assert.equal(form.querySelector<MockElement>('[name="clock"]')!.value, '');
+    assert.equal(mem.commands.length, before, '打开进展预填表单不应自动提交');
+
+    form.dispatch('submit');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const command = mem.commands.at(-1)!;
+    assert.equal(command.kind, 'log-step');
+    if (command.kind === 'log-step') {
+      assert.equal(command.jobId, 'prefill-match-job');
+      assert.equal(command.expectedVersion, 1);
+      assert.deepEqual(command.step, {
+        kind: 'interview',
+        round: '二面',
+        scheduledAt: { precision: 'date', date: '2026-12-17' },
+      });
+    }
+    app.destroy();
+  });
+
+  it('没有唯一岗位匹配时降级到新建岗位表单，非法载荷不会破坏看板', async () => {
+    installDomGlobals();
+    const encoded = encodePrefill({
+      mode: 'log-step',
+      company: '远山科技',
+      position: '数据分析师',
+      step: { kind: 'interview', roundLabel: '一面', date: '2026-12-18' },
+    });
+    const replacements = installPrefillLocation(encoded);
+    const mem = createMemoryDomainStore();
+    const container = new MockElement('div') as unknown as HTMLElement;
+    const app = createJobBoardApp({ container, store: mem.store, forceDevice: 'desktop' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const root = container as unknown as MockElement;
+    const jobDialog = root.querySelectorAll('dialog')[0]!;
+    const form = jobDialog.querySelector('form')!;
+    assert.equal(jobDialog.open, true);
+    assert.equal(form.querySelector<MockElement>('[name="company"]')!.value, '远山科技');
+    assert.equal(form.querySelector<MockElement>('[name="position"]')!.value, '数据分析师');
+    assert.equal(mem.commands.length, 0);
+    assert.deepEqual(replacements, ['/app?theme=warm']);
+    assert.ok(root.querySelector('.zj-jobs-section'), '预填回退后看板仍正常渲染');
+    app.destroy();
+  });
+
+  it('岗位读取失败时清除链接但不打开可能造成误建档的预填表单', async () => {
+    installDomGlobals();
+    const encoded = encodePrefill({
+      mode: 'create-job',
+      company: '无法匹配',
+      position: '岗位',
+    });
+    const replacements = installPrefillLocation(encoded);
+    const mem = createMemoryDomainStore();
+    const failingStore: JobBoardStore = {
+      ...mem.store,
+      async listJobs() {
+        return { ok: false, failure: { reason: 'unavailable', message: '看板读取失败' } };
+      },
+    };
+    const container = new MockElement('div') as unknown as HTMLElement;
+    const app = createJobBoardApp({ container, store: failingStore, forceDevice: 'desktop' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const root = container as unknown as MockElement;
+    assert.deepEqual(replacements, ['/app?theme=warm']);
+    assert.ok(root.querySelectorAll('dialog').every((dialog) => !dialog.open));
+    assert.ok(root.querySelector('.zj-feedback-banner')?.textContent.includes('看板读取失败'));
+    app.destroy();
   });
 });
 

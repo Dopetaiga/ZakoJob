@@ -46,6 +46,12 @@ import {
 } from '../focus.ts';
 import { createIcon } from '../icons.ts';
 import {
+  consumePrefillFromLocation,
+  normalizePrefillMatch,
+  type CreateJobPrefill,
+  type PrefillPayload,
+} from '../prefill.ts';
+import {
   addStepInputToLogPayload,
   addStepInputToUpdatePayload,
   classifyCommandOutcome,
@@ -147,6 +153,9 @@ export function createJobBoardApp(
   options: JobBoardAppOptions,
 ): JobBoardAppHandle {
   const { container, store } = options;
+  const initialPrefill = consumePrefillFromLocation();
+  let initialPrefillHandled = false;
+  let initialJobsReadSucceeded = false;
   let jobs: JobCardData[] = [];
   let preferences: BoardPreferences = defaultBoardPreferences();
   let mobileHistoryMode: MobileHistoryMode =
@@ -484,6 +493,46 @@ export function createJobBoardApp(
       card.querySelector<HTMLElement>('.zj-card-action-btn') ??
       card.querySelector<HTMLElement>('button')
     );
+  };
+
+  const openPrefilledForm = (prefill: PrefillPayload): void => {
+    const trigger = findAddJobButton();
+    if (prefill.mode === 'create-job') {
+      jobFormDialog.openCreatePrefilled(prefill, trigger, findAddJobButton);
+      return;
+    }
+
+    const exactMatch = prefill.jobId
+      ? jobs.find((job) => job.id === prefill.jobId)
+      : undefined;
+    const companyKey = normalizePrefillMatch(prefill.company);
+    const positionKey = normalizePrefillMatch(prefill.position);
+    const matches = companyKey && positionKey
+      ? jobs.filter(
+          (job) =>
+            normalizePrefillMatch(job.company) === companyKey &&
+            normalizePrefillMatch(job.position) === positionKey,
+        )
+      : [];
+    const target = exactMatch ?? (matches.length === 1 ? matches[0] : undefined);
+
+    if (target) {
+      const fallback = () => findCardFocusFallback(target.id, 'open-more-menu');
+      stepFormDialog.openCreatePrefilled(
+        target,
+        prefill.step,
+        fallback(),
+        fallback,
+      );
+      return;
+    }
+
+    const createFallback: CreateJobPrefill = {
+      mode: 'create-job',
+      ...(prefill.company ? { company: prefill.company } : {}),
+      ...(prefill.position ? { position: prefill.position } : {}),
+    };
+    jobFormDialog.openCreatePrefilled(createFallback, trigger, findAddJobButton);
   };
 
   const callbacks: JobBoardCallbacks = {
@@ -1131,6 +1180,7 @@ export function createJobBoardApp(
         store.listJobs(),
         store.getPreferences(),
       ]);
+      initialJobsReadSucceeded ||= jobsRes.ok;
       loading = false;
 
       if (!jobsRes.ok && !prefsRes.ok) {
@@ -1180,6 +1230,12 @@ export function createJobBoardApp(
       refreshBtn.disabled = false;
       feedbackBanner.setRefreshing(false);
       renderModules();
+      if (!initialPrefillHandled) {
+        initialPrefillHandled = true;
+        if (initialJobsReadSucceeded && initialPrefill) {
+          openPrefilledForm(initialPrefill);
+        }
+      }
     }
   };
 

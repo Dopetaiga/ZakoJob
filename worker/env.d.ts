@@ -37,6 +37,8 @@ interface WorkerEnv {
   DB: D1Database;
   /** 部署配置的所有者用户 ID；与可信身份头一致才放行数据路径。 */
   OWNER_USER_ID?: string;
+  /** Agent 直写接口的独立 Bearer Token；未配置时 Agent API 保持关闭。 */
+  AGENT_API_TOKEN?: string;
   /** 静态资产绑定（生产部署提供；测试可省略）。 */
   ASSETS?: AssetFetcher;
 }

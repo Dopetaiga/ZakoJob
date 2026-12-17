@@ -6,6 +6,7 @@ import {
   sanitizeHttpUrl,
 } from '../format.ts';
 import { createIcon } from '../icons.ts';
+import type { CreateJobPrefill } from '../prefill.ts';
 import type { JobCardData, JobDetailsDraft } from '../types.ts';
 
 export type JobFormSubmitPayload =
@@ -26,6 +27,11 @@ export type JobFormSubmitPayload =
 export interface JobFormDialogHandle {
   dialog: HTMLDialogElement;
   openCreate: (
+    trigger?: HTMLElement | null,
+    fallbackFocus?: (() => HTMLElement | null) | null,
+  ) => void;
+  openCreatePrefilled: (
+    prefill: CreateJobPrefill,
     trigger?: HTMLElement | null,
     fallbackFocus?: (() => HTMLElement | null) | null,
   ) => void;
@@ -298,6 +304,27 @@ export function createJobFormDialog(
       setSubmitting(false);
       if (!dialog.open) dialog.showModal();
       urlInput.focus({ preventScroll: true });
+    },
+    openCreatePrefilled(prefill, trigger, fallbackFocus) {
+      mode = 'create';
+      boundJobId = newId('job');
+      boundExpectedVersion = 1;
+      lastTrigger = trigger ?? null;
+      lastFallbackFocus = fallbackFocus ?? null;
+      form.reset();
+      hint.hidden = false;
+      titleEl.textContent = '核对岗位资料';
+      syncModeFields();
+      urlInput.value = prefill.url ?? '';
+      companyInput.value = prefill.company ?? '';
+      positionInput.value = prefill.position ?? '';
+      locationInput.value = prefill.location ?? '';
+      salaryInput.value = prefill.salary ?? '';
+      jdInput.value = prefill.jd ?? '';
+      showError('');
+      setSubmitting(false);
+      if (!dialog.open) dialog.showModal();
+      (prefill.url ? urlInput : companyInput).focus({ preventScroll: true });
     },
     openEdit(job, trigger, fallbackFocus) {
       mode = 'edit';
