@@ -10,6 +10,8 @@ export interface ScheduleViewState {
   selectedDate: string;
   timelineWindowStart: string;
   timelineSpanDays: number;
+  /** 跨岗位时间线是否隐藏已结束（已挂 / 已拒）岗位；默认 true。 */
+  hideEndedInTimeline: boolean;
 }
 
 const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日'] as const;
@@ -92,6 +94,7 @@ export function createScheduleViewState(today: Date = new Date()): ScheduleViewS
     selectedDate: todayKey,
     timelineWindowStart: addDays(todayKey, -DEFAULT_TIMELINE_PAST_OFFSET),
     timelineSpanDays: DEFAULT_TIMELINE_SPAN_DAYS,
+    hideEndedInTimeline: true,
   };
 }
 
@@ -423,12 +426,17 @@ export function createScheduleTimelineView(
   }
 
   const orderedJobs = sortJobsByStar(jobs);
-  const datedJobs = orderedJobs.filter((j) => eventsByJobAndDate.has(j.id));
-  const undatedJobs = orderedJobs.filter((j) => !eventsByJobAndDate.has(j.id));
+  const hasEndedJobs = orderedJobs.some((j) => j.result !== null);
 
   const render = (scrollTodayIntoView = false): void => {
     const activeFocusKey = captureFocusKey(root);
     root.innerHTML = '';
+
+    const visibleJobs = state.hideEndedInTimeline
+      ? orderedJobs.filter((j) => j.result === null)
+      : orderedJobs;
+    const datedJobs = visibleJobs.filter((j) => eventsByJobAndDate.has(j.id));
+    const undatedJobs = visibleJobs.filter((j) => !eventsByJobAndDate.has(j.id));
 
     const spanDays = Math.max(7, state.timelineSpanDays || DEFAULT_TIMELINE_SPAN_DAYS);
     const days: string[] = [];
@@ -487,6 +495,23 @@ export function createScheduleTimelineView(
       render(false);
     });
 
+    if (hasEndedJobs) {
+      const toggleEndedBtn = document.createElement('button');
+      toggleEndedBtn.type = 'button';
+      toggleEndedBtn.className = 'zj-schedule-nav-btn zj-st-toggle-ended';
+      toggleEndedBtn.dataset.action = 'timeline-toggle-ended';
+      toggleEndedBtn.dataset.focusKey = 'st-toggle-ended';
+      const showEnded = !state.hideEndedInTimeline;
+      toggleEndedBtn.setAttribute('aria-pressed', showEnded ? 'true' : 'false');
+      if (showEnded) toggleEndedBtn.classList.add('is-active');
+      toggleEndedBtn.textContent = showEnded ? '隐藏已结束' : '显示已结束';
+      toggleEndedBtn.addEventListener('click', () => {
+        state.hideEndedInTimeline = !state.hideEndedInTimeline;
+        render(false);
+      });
+      controls.append(toggleEndedBtn);
+    }
+
     controls.append(prevBtn, todayBtn, nextBtn);
     head.append(titleGroup, controls);
     root.append(head);
@@ -495,7 +520,9 @@ export function createScheduleTimelineView(
       const empty = document.createElement('p');
       empty.className = 'zj-st-empty';
       empty.textContent =
-        '当前还没有带具体日期的面试、笔试或 Offer 节点；可在岗位卡中为节点补充日期。';
+        state.hideEndedInTimeline && hasEndedJobs
+          ? '当前跟进中的岗位还没有带具体日期的面试、笔试或 Offer 节点；可点击「显示已结束」查看历史，或在岗位卡中为节点补充日期。'
+          : '当前还没有带具体日期的面试、笔试或 Offer 节点；可在岗位卡中为节点补充日期。';
       root.append(empty);
     } else {
       const scroller = document.createElement('div');

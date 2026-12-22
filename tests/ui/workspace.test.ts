@@ -1471,6 +1471,65 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     assert.ok(stView.querySelector('.zj-st-node[data-step-id="st-early"]'));
   });
 
+  it('跨岗位时间线默认隐藏已结束（已挂/已拒）岗位，并可通过「显示已结束」开关切换查看', () => {
+    installDomGlobals();
+    const activeJob: JobCardData = {
+      id: 'st-active',
+      company: '进行中公司',
+      position: '前端',
+      starred: false,
+      result: null,
+      version: 1,
+      steps: [
+        {
+          id: 'st-active-1',
+          kind: 'interview',
+          roundLabel: '一面',
+          status: 'pending',
+          scheduledAt: { date: '2026-12-08', time: '14:00', precision: 'datetime' },
+        },
+      ],
+    };
+    const failedJob: JobCardData = {
+      id: 'st-failed',
+      company: '已挂公司',
+      position: '后端',
+      starred: false,
+      result: 'rejected',
+      version: 1,
+      steps: [
+        {
+          id: 'st-failed-1',
+          kind: 'interview',
+          roundLabel: '一面',
+          status: 'completed',
+          scheduledAt: { date: '2026-12-08', time: '10:00', precision: 'datetime' },
+        },
+      ],
+    };
+    const state = createScheduleViewState(new Date(2026, 11, 7));
+    assert.equal(state.hideEndedInTimeline, true);
+
+    const stView = createScheduleTimelineView(
+      [activeJob, failedJob],
+      state,
+      () => {},
+    ) as unknown as MockElement;
+    assert.ok(stView.querySelector('.zj-st-row[data-job-id="st-active"]'));
+    assert.equal(stView.querySelector('.zj-st-row[data-job-id="st-failed"]'), null);
+
+    const toggleBtn = stView.querySelector('[data-action="timeline-toggle-ended"]')!;
+    assert.equal(toggleBtn.textContent, '显示已结束');
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
+
+    toggleBtn.click();
+    assert.equal(state.hideEndedInTimeline, false);
+    assert.ok(stView.querySelector('.zj-st-row[data-job-id="st-failed"] .zj-st-node.is-ended'));
+    const updatedToggle = stView.querySelector('[data-action="timeline-toggle-ended"]')!;
+    assert.equal(updatedToggle.textContent, '隐藏已结束');
+    assert.equal(updatedToggle.getAttribute('aria-pressed'), 'true');
+  });
+
   it('手机底部面板支持 aria-modal/inert/聚焦与 update 清理，日历 ARIA 与局部重绘保持焦点，校验失败聚焦输入项', () => {
     installDomGlobals();
     const baseline = createDesignBaselineJobs();

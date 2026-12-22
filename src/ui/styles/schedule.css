@@ -156,6 +156,7 @@
 .zj-cal-controls,
 .zj-st-controls {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
@@ -185,6 +186,11 @@
 
 .zj-schedule-nav-btn:hover {
   background: var(--zj-subtle);
+}
+
+.zj-st-toggle-ended.is-active {
+  background: var(--zj-subtle);
+  border-color: var(--zj-text);
 }
 
 .zj-cal-weekdays,
