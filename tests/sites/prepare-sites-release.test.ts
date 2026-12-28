@@ -501,14 +501,54 @@ describe('prepareSitesRelease', () => {
     assert.equal(stdout.includes('secret-cli-id'), false);
   });
 
-  it('新建的 Agent Worker 与 UI 源码由现有白名单同步，Worker 仍触发备份提示', async () => {
+  it('新建的 Agent Worker、setup.html 与 UI 源码由现有白名单同步，Worker 仍触发备份提示', async () => {
     assert.ok(SYNC_DIRECTORIES.includes('worker'));
     assert.ok(SYNC_DIRECTORIES.includes('src'));
+    assert.ok(SYNC_FILES.includes('setup.html'));
     assert.equal(isSchemaSensitivePath('worker/routes.ts'), true);
     assert.equal(isSchemaSensitivePath('src/ui/prefill.ts'), false);
+    assert.equal(isSchemaSensitivePath('setup.html'), false);
+    assert.equal(isSchemaSensitivePath('src/setup/main.ts'), false);
+    assert.equal(isSchemaSensitivePath('src/setup/setup-page.ts'), false);
     assert.equal(isSchemaSensitivePath('docs/agent-mail-sync.md'), false);
     assert.equal(await exists(path.join(REPO_ROOT, 'worker/routes.ts')), true);
     assert.equal(await exists(path.join(REPO_ROOT, 'src/ui/prefill.ts')), true);
+    assert.equal(await exists(path.join(REPO_ROOT, 'setup.html')), true);
+    assert.equal(await exists(path.join(REPO_ROOT, 'src/setup/main.ts')), true);
+    assert.equal(await exists(path.join(REPO_ROOT, 'src/setup/setup-page.ts')), true);
+    assert.equal(await exists(path.join(REPO_ROOT, 'src/setup/setup.css')), true);
+  });
+
+  it('setup.html 与 src/setup/ 改动判定免手工备份且同步保留 hosting.json', async () => {
+    const { sourceDir, targetDir } = await makeTempPair();
+    const base = {
+      ...baseFixtureFiles(),
+      'setup.html': '<!doctype html><html><body>setup v1</body></html>\n',
+      'src/setup/setup-page.ts': 'export const setupVersion = 1;\n',
+    };
+    await writeTree(targetDir, {
+      ...base,
+      '.openai/hosting.json': validHostingJson('secret-setup-sync-id'),
+    });
+    await writeTree(sourceDir, {
+      ...base,
+      'setup.html': '<!doctype html><html><body>setup v2</body></html>\n',
+      'src/setup/setup-page.ts': 'export const setupVersion = 2;\n',
+    });
+
+    const result = await prepareSitesRelease({
+      sourceDir,
+      targetDir,
+      skipBuild: true,
+    });
+
+    assert.equal(result.schemaChanged, false);
+    assert.equal(result.backupRequired, false);
+    assert.deepEqual(result.updatedFiles, ['setup.html', 'src/setup/setup-page.ts']);
+    assert.equal(
+      await readFile(path.join(targetDir, '.openai/hosting.json'), 'utf8'),
+      validHostingJson('secret-setup-sync-id'),
+    );
   });
 
   it('主仓库白名单目录与关键构建输入文件均真实存在', async () => {

@@ -11,6 +11,6 @@ export default defineConfig(({ isSsrBuild }) => ({
     target: "es2022",
     rollupOptions: isSsrBuild
       ? {}
-      : { input: ["index.html", "demo.html", "schedule-demo.html"] },
+      : { input: ["index.html", "setup.html", "demo.html", "schedule-demo.html"] },
   },
 }));
