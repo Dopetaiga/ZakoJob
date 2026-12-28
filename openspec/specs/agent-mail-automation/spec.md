@@ -7,7 +7,12 @@
 
 ### Requirement: 私有 Sites 提供 Agent 数据路由
 
-私有 Sites Worker SHALL 提供 `/api/agent/health`、`GET /api/agent/jobs`、`GET /api/agent/jobs/:id`、`GET /api/agent/board` 兼容入口与 `POST /api/agent/commands` 路由。有效 Agent 请求可以查询现有岗位并提交标准 `JobCommand` 写入时间线。
+私有 Sites SHALL 使用独立 Bearer 鉴权，读取 GET /api/agent/health、/api/agent/jobs、/api/agent/jobs/:id，写入 POST /api/agent/commands，删除 /api/agent/board 别名。静态 #prefill= 使用 UTF-8 JSON Base64URL 预填并人工确认。
+
+#### Scenario: 失败与歧义
+- **WHEN** 预填初次读取失败或匹配多个岗位
+- **THEN** 重试可继续，歧义时保留步骤并由用户选择目标，确认前无写入。
+
 
 #### Scenario: Agent 凭有效 Token 查询岗位并按版本直接写入时间线
 
@@ -17,7 +22,7 @@
 #### Scenario: 兼容入口读取含版本的全量岗位
 
 - **WHEN** Agent 使用有效 Token 调用 `GET /api/agent/board`
-- **THEN** 返回 `{"jobs":[...]}`，包含活跃与已结束岗位、流程数据和每份岗位当前 `version`
+- **THEN** 返回 404，改用 GET /api/agent/jobs 读取含版本和历史的全量岗位。
 
 #### Scenario: 批量命令按顺序处理
 
@@ -46,7 +51,7 @@ Agent API SHALL NOT 暴露偏好设置或整板备份导入导出接口。
 
 ### Requirement: 纯静态版与无 API 场景支持 URL 预填降级入口
 
-前端工作台 SHALL 支持在初次加载完成且非阻塞弹窗态时读取 URL hash 中的 `#prefill=<base64url(JSON)>` 结构化载荷，按「新建岗位」或「为匹配岗位登记进展」自动打开并预填对应表单字段，同时清理地址栏中的 `prefill` 参数以避免刷新重复触发。载荷无效或超出安全限制时 SHALL 安全忽略而不破坏看板渲染。
+前端工作台 SHALL 支持在初次加载完成且非阻塞弹窗态时读取 URL hash 中的 `#prefill=<base64url(JSON)>` 结构化载荷，按「新建岗位」或「为匹配岗位登记进展」自动打开并预填对应表单字段，读取失败时允许重试，表单接管后清理地址栏中的 `prefill` 参数以避免刷新重复触发。载荷无效或超出安全限制时 SHALL 安全忽略而不破坏看板渲染。
 
 #### Scenario: 通过预填链接打开预填的登记进展弹窗
 
@@ -56,7 +61,7 @@ Agent API SHALL NOT 暴露偏好设置或整板备份导入导出接口。
 #### Scenario: 无唯一匹配岗位时回退至新建岗位
 
 - **WHEN** `log-step` 载荷的 `jobId` 不存在或公司/职位匹配零条或多条岗位
-- **THEN** 打开预填公司与职位的新建岗位表单，不自动登记进展或写入数据
+- **THEN** 保留待填步骤并让用户明确选择目标。零匹配可新建岗位，用户确认后再继续登记，禁止静默写入。
 
 #### Scenario: 恶意 URL 或非法载荷被忽略
 
