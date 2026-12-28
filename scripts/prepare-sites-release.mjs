@@ -22,6 +22,7 @@ export const SYNC_DIRECTORIES = [
 export const SYNC_FILES = [
   'docs/design/tokens.css',
   'index.html',
+  'setup.html',
   'demo.html',
   'schedule-demo.html',
   'package.json',
