@@ -10,6 +10,7 @@ export interface ScheduleViewState {
   selectedDate: string;
   timelineWindowStart: string;
   timelineSpanDays: number;
+  timelineScrollLeft: number | null;
   /** 跨岗位时间线是否隐藏已结束（已挂 / 已拒）岗位；默认 true。 */
   hideEndedInTimeline: boolean;
 }
@@ -93,6 +94,7 @@ export function createScheduleViewState(today: Date = new Date()): ScheduleViewS
     calendarMonth: todayKey.slice(0, 7),
     selectedDate: todayKey,
     timelineWindowStart: addDays(todayKey, -DEFAULT_TIMELINE_PAST_OFFSET),
+    timelineScrollLeft: null,
     timelineSpanDays: DEFAULT_TIMELINE_SPAN_DAYS,
     hideEndedInTimeline: true,
   };
@@ -428,7 +430,7 @@ export function createScheduleTimelineView(
   const orderedJobs = sortJobsByStar(jobs);
   const hasEndedJobs = orderedJobs.some((j) => j.result !== null);
 
-  const render = (scrollTodayIntoView = false): void => {
+  const render = (centerDate = false, anchorDate = state.today): void => {
     const activeFocusKey = captureFocusKey(root);
     root.innerHTML = '';
 
@@ -543,7 +545,6 @@ export function createScheduleTimelineView(
       labelHead.textContent = '岗位';
       headerRow.append(labelHead);
 
-      let todayHeadEl: HTMLElement | null = null;
       const dayHeadEls: HTMLElement[] = [];
       for (const day of days) {
         const dayHead = document.createElement('div');
@@ -551,7 +552,6 @@ export function createScheduleTimelineView(
         dayHead.dataset.date = day;
         if (day === state.today) {
           dayHead.classList.add('is-today');
-          todayHeadEl = dayHead;
         }
         dayHeadEls.push(dayHead);
         const dateLabel = document.createElement('span');
@@ -646,7 +646,7 @@ export function createScheduleTimelineView(
           hintBtn.addEventListener('click', () => {
             const halfSpan = Math.floor(spanDays / 2);
             state.timelineWindowStart = addDays(nearestDate, -halfSpan);
-            render(false);
+            render(true, nearestDate);
           });
           jobCol.append(hintBtn);
         }
@@ -710,32 +710,41 @@ export function createScheduleTimelineView(
       scroller.append(axis);
       root.append(scroller);
 
-      if (scrollTodayIntoView && todayHeadEl) {
-        const alignToday = () => {
+      scroller.addEventListener('scroll', () => {
+        if (scroller.isConnected) state.timelineScrollLeft = scroller.scrollLeft;
+      });
+      if (centerDate) state.timelineScrollLeft = null;
+      const anchor = dayHeadEls[days.indexOf(anchorDate)];
+      if (state.timelineScrollLeft !== null) {
+        const left = state.timelineScrollLeft;
+        const restore = () => { scroller.scrollLeft = left; };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore);
+        else restore();
+      } else if (centerDate && anchor) {
+        const alignAnchor = () => {
           if (
             scroller.clientWidth > 0 &&
-            todayHeadEl &&
             typeof scroller.getBoundingClientRect === 'function'
           ) {
             const scrollerRect = scroller.getBoundingClientRect();
             const stickyRect = labelHead.getBoundingClientRect();
-            const colRect = todayHeadEl.getBoundingClientRect();
+            const colRect = anchor.getBoundingClientRect();
             if (colRect.width > 0) {
               const visibleAxisWidth = Math.max(0, scrollerRect.right - stickyRect.right);
-              const colsBeforeToday = Math.max(
+              const colsBeforeAnchor = Math.max(
                 0,
                 Math.floor(Math.max(0, visibleAxisWidth - colRect.width) / 2 / colRect.width),
               );
-              const todayIdx = dayHeadEls.indexOf(todayHeadEl);
+              const anchorIndex = dayHeadEls.indexOf(anchor);
               const anchorHead =
-                dayHeadEls[Math.max(0, todayIdx - colsBeforeToday)] ?? todayHeadEl;
+                dayHeadEls[Math.max(0, anchorIndex - colsBeforeAnchor)] ?? anchor;
               const delta = anchorHead.getBoundingClientRect().left - stickyRect.right;
               scroller.scrollLeft = Math.max(0, Math.round(scroller.scrollLeft + delta));
               return;
             }
           }
-          if (typeof todayHeadEl?.scrollIntoView === 'function') {
-            todayHeadEl.scrollIntoView({
+          if (typeof anchor?.scrollIntoView === 'function') {
+            anchor.scrollIntoView({
               behavior: 'auto',
               block: 'nearest',
               inline: 'center',
@@ -743,9 +752,9 @@ export function createScheduleTimelineView(
           }
         };
         if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => alignToday());
+          requestAnimationFrame(() => alignAnchor());
         } else {
-          alignToday();
+          alignAnchor();
         }
       }
     }
@@ -780,6 +789,6 @@ export function createScheduleTimelineView(
     restoreFocusKey(root, activeFocusKey, fallbackSelector);
   };
 
-  render(true);
+  render(state.timelineScrollLeft === null);
   return root;
 }

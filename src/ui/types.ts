@@ -11,6 +11,7 @@ export type { BoardLayout, BoardModuleId, BoardPreferences, PreferenceScope, Dea
 export type ApplicationResult = 'rejected' | 'declined';
 
 export type JobCategoryFilter =
+  | 'active'
   | 'all'
   | 'applying'
   | 'interviewing'

@@ -72,11 +72,12 @@ test('清单在宽桌面对齐最新进展，收窄后底栏不遮住末行操�
     await expectNoHorizontalOverflow(page);
     const previous = await page.evaluate(() => window.scrollY);
     expect(previous).toBeGreaterThan(0);
-    for (const view of ['timeline', 'calendar']) {
-      await page.locator(`.zj-view-tab[data-page="${view}"]`).click();
-      await expect(page.locator('.zj-schedule-page-head')).toBeInViewport();
-      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.locator('[data-page="schedule"]').click();
+    for (const view of ['agenda', 'timeline', 'calendar']) {
+      await page.locator(`[data-schedule-view="${view}"]`).click();
+      await expect(page.locator('.zj-schedule-switcher')).toBeInViewport();
     }
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.locator('.zj-view-tab[data-page="board"]').click();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(previous);
   }
@@ -423,7 +424,7 @@ for (const width of [390, 320]) {
     const chipHeights = await bar.locator('.zj-category-chip').evaluateAll((chips) =>
       chips.map((el) => el.getBoundingClientRect().height),
     );
-    expect(chipHeights.length).toBe(5);
+    expect(chipHeights.length).toBe(6);
     for (const h of chipHeights) {
       expect(h).toBeGreaterThanOrEqual(44);
     }
@@ -461,6 +462,8 @@ test('分类筛选条在桌面筛选面试中（含笔试），从月历定位 O
   const bar = page.locator('.zj-category-bar');
   await bar.waitFor();
 
+  await expect(bar.locator('[data-category="active"]')).toHaveAttribute('aria-pressed', 'true');
+  await bar.locator('[data-category="all"]').click();
   const totalCount = await page.locator('.zj-desktop-card').count();
   expect(totalCount).toBe(13);
 
@@ -484,10 +487,51 @@ test('分类筛选条在桌面筛选面试中（含笔试），从月历定位 O
   await expectNoHorizontalOverflow(page);
 });
 
+test('手机日程按岗位与节点定位，切页和重读保留日期轴窗口', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto(new URL('schedule-demo.html?scene=same-job-same-day', server.baseUrl).href);
+  const schedule = page.locator('[data-page="schedule"]');
+  await expect(page.locator('.zj-view-tab')).toHaveText(['岗位', '日程']);
+  await page.locator('[data-category="offer"]').click();
+  for (const [view, selector] of [
+    ['agenda', '.zj-agenda-row'],
+    ['calendar', '.zj-schedule-event-btn'],
+    ['timeline', '.zj-st-node'],
+  ]) {
+    await schedule.click();
+    if (view === 'agenda') await expect(page.locator('.zj-agenda-section')).toBeVisible();
+    else await page.locator(`[data-schedule-view="${view}"]`).click();
+    await expectNoHorizontalOverflow(page);
+    const events = page.locator(`${selector}[data-job-id="sjsd-tianshu"]`);
+    await expect(events).toHaveCount(view === 'timeline' ? 2 : 1);
+    const event = events.first();
+    const step = await event.getAttribute('data-step-id');
+    await (view === 'agenda' ? event.locator('button') : event).click();
+    await expect(page.locator('.zj-mobile-card[data-job-id="sjsd-tianshu"] .zj-step.is-located'))
+      .toHaveAttribute('data-step-id', step!);
+    await page.locator('[data-action="restore-filter"]').click();
+    await expect(page.locator('[data-category="offer"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-category="offer"]')).toBeInViewport({ ratio: 1 });
+  }
+  await schedule.click();
+  await page.locator('[data-action="timeline-next-range"]').click();
+  const range = await page.locator('.zj-st-range').innerText();
+  const axis = page.locator('.zj-st-scroller');
+  await axis.evaluate(el => { el.scrollLeft = 235; });
+  await expect.poll(() => axis.evaluate(el => el.scrollLeft)).toBe(235);
+  await page.locator('[data-schedule-view="calendar"]').click();
+  await page.locator('[data-schedule-view="timeline"]').click();
+  await expect.poll(() => axis.evaluate(el => el.scrollLeft)).toBe(235);
+  await page.locator('[data-action="refresh-board"]').click();
+  await expect(page.locator('.zj-st-range')).toHaveText(range);
+  await expect.poll(() => axis.evaluate(el => el.scrollLeft)).toBe(235);
+  await expectNoHorizontalOverflow(page);
+});
+
 test('按公司分组：默认关闭与持久化、多岗位折叠与展开末节点对齐、日程定位与新建自动展开', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto(new URL('schedule-demo.html?scene=dense-month', server.baseUrl).href);
-  await page.evaluate(() => localStorage.removeItem('zakojob.ui.groupByCompany'));
+  await page.evaluate(() => localStorage.removeItem('zakojob.demo.groupByCompany'));
   await page.reload();
 
   const toggleBtn = page.locator('[data-action="toggle-group-by-company"]');
@@ -502,6 +546,7 @@ test('按公司分组：默认关闭与持久化、多岗位折叠与展开末�
   await form.locator('button[type="submit"]').click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
 
+  await page.locator('[data-category="all"]').click();
   const changfengCard = page.locator('.zj-desktop-card[data-job-id="dm-10-changfeng"]');
   await changfengCard.locator('[data-action="set-result-rejected"]').click();
   await expect(changfengCard).toHaveClass(/is-ended/);
@@ -515,8 +560,9 @@ test('按公司分组：默认关闭与持久化、多岗位折叠与展开末�
   // 开启「按公司分组」
   await toggleBtn.click();
   await expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
-  const persisted = await page.evaluate(() => localStorage.getItem('zakojob.ui.groupByCompany'));
+  const persisted = await page.evaluate(() => localStorage.getItem('zakojob.demo.groupByCompany'));
   expect(persisted).toBe('1');
+  expect(await page.evaluate(() => localStorage.getItem('zakojob.ui.groupByCompany'))).toBeNull();
 
   const qingheGroup = page.locator('.zj-company-group[data-company-key="青禾科技"]');
   const qiyuanGroup = page.locator('.zj-company-group[data-company-key="栖原软件"]');
@@ -577,14 +623,14 @@ test('按公司分组：默认关闭与持久化、多岗位折叠与展开末�
     'aria-pressed',
     'true',
   );
-  await page.evaluate(() => localStorage.removeItem('zakojob.ui.groupByCompany'));
+  await page.evaluate(() => localStorage.removeItem('zakojob.demo.groupByCompany'));
 });
 
 for (const width of [390, 320]) {
   test(`手机端按公司分组开关与折叠头达到 44px 触控高度且零整页溢出 @ ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(new URL('schedule-demo.html?scene=dense-month', server.baseUrl).href);
-    await page.evaluate(() => localStorage.removeItem('zakojob.ui.groupByCompany'));
+    await page.evaluate(() => localStorage.removeItem('zakojob.demo.groupByCompany'));
     await page.reload();
 
     // 新增 1 个青禾科技岗位形成多岗位分组
@@ -614,6 +660,6 @@ for (const width of [390, 320]) {
     await expect(groupHeader).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('.zj-company-group[data-company-key="青禾科技"] .zj-mobile-card')).toHaveCount(2);
     await expectNoHorizontalOverflow(page);
-    await page.evaluate(() => localStorage.removeItem('zakojob.ui.groupByCompany'));
+    await page.evaluate(() => localStorage.removeItem('zakojob.demo.groupByCompany'));
   });
 }

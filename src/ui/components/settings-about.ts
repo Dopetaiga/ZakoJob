@@ -353,7 +353,7 @@ export function createBackupPanel(
     const desc = document.createElement('p');
     desc.className = 'zj-settings-desc';
     desc.textContent =
-      '导出包含全部岗位记录与开始页布局偏好。导入会一起恢复岗位和布局，且仅对当前岗位数为零的看板开放。';
+      '导出包含全部岗位记录。仅空看板可以导入备份，旧版布局偏好不会改变当前页面。';
 
     const btnRow = document.createElement('div');
     btnRow.className = 'zj-backup-actions';

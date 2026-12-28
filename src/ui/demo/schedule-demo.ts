@@ -1,6 +1,6 @@
 import '../styles/fonts.ts';
 import { createJobBoardApp, type JobBoardAppHandle } from '../workspace/app.ts';
-import type { SchedulePageId } from '../workspace/schedule-navigation.ts';
+import type { ScheduleViewId } from '../workspace/schedule-navigation.ts';
 import {
   createDemoTodayDate,
   createIsolatedDemoStore,
@@ -10,8 +10,10 @@ import {
   type ScheduleScenarioId,
 } from './schedule-scenarios.ts';
 
-function parseDemoView(raw: string | null): SchedulePageId | null {
-  if (raw === 'board' || raw === 'calendar' || raw === 'timeline') {
+type DemoView = 'board' | ScheduleViewId;
+
+function parseDemoView(raw: string | null): DemoView | null {
+  if (raw === 'board' || raw === 'agenda' || raw === 'calendar' || raw === 'timeline') {
     return raw;
   }
   return null;
@@ -102,7 +104,7 @@ function injectDemoStyles(): void {
 
 export function mountScheduleDemo(container: HTMLElement): {
   destroy: () => void;
-  setScenario: (id: ScheduleScenarioId, view?: SchedulePageId | null) => void;
+  setScenario: (id: ScheduleScenarioId, view?: DemoView | null) => void;
 } {
   injectDemoStyles();
 
@@ -195,7 +197,7 @@ export function mountScheduleDemo(container: HTMLElement): {
 
   function loadScenario(
     scenarioId: ScheduleScenarioId,
-    targetView: SchedulePageId | null,
+    targetView: DemoView | null,
     pushUrl: boolean,
   ): void {
     activeScenario = resolveScheduleScenario(scenarioId);
@@ -210,14 +212,16 @@ export function mountScheduleDemo(container: HTMLElement): {
       container: boardHost,
       store,
       scheduleToday: createDemoTodayDate(),
+      groupPreferenceKey: 'zakojob.demo.groupByCompany',
     });
     if (targetView) {
-      appHandle.setActivePage(targetView);
+      if (targetView === 'board') appHandle.setActivePage('board');
+      else appHandle.setActivePage('schedule', targetView);
     }
   }
 
   resetBtn.addEventListener('click', () => {
-    const currentView = appHandle?.getActivePage() ?? null;
+    const currentView = appHandle?.getActivePage() === 'schedule' ? appHandle.getScheduleView() : 'board';
     loadScenario(activeScenario.id, currentView, false);
   });
 

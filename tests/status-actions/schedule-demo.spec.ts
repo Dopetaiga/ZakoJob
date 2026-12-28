@@ -93,6 +93,8 @@ describe('schedule-demo 独立入口与十场景实测', () => {
           const url = new URL(`schedule-demo.html?scene=${scene.id}`, idbBoard.baseUrl).toString();
           await page.goto(url, { waitUntil: 'networkidle' });
           await page.locator(`[data-scene="${scene.id}"].is-active`).waitFor({ timeout: WAIT });
+          if (scene.minJobs > 0) await page.locator('[data-category="all"]').click();
+          else assert.equal(await page.locator('[data-action="add-job"]').count(), 1);
           const count = await page.locator('.zj-desktop-card').count();
           assert.equal(count, scene.minJobs, `场景 ${scene.id} 岗位数量应为 ${scene.minJobs}`);
           if (scene.minJobs > 0) {
@@ -126,12 +128,14 @@ describe('schedule-demo 独立入口与十场景实测', () => {
         await page.locator('.zj-cal-cell[data-date="2026-11-29"]').click();
         assert.equal((await page.locator('.zj-cal-agenda').textContent())?.includes('白鹭智驾'), false);
 
+        await page.locator('[data-category="ended"]').click();
         const endedCard = page.locator('.zj-desktop-card', { hasText: '白鹭智驾' });
         await endedCard.locator('[data-action="clear-result"]').click();
         await page.locator('.zj-cal-cell[data-date="2026-11-29"]').click();
         await page.locator('.zj-cal-agenda', { hasText: '白鹭智驾' }).waitFor({ timeout: WAIT });
 
-        await page.locator('.zj-view-nav [data-page="timeline"]').click();
+        await page.locator('[data-page="schedule"]').click();
+        await page.locator('[data-schedule-view="timeline"]').click();
         const row = page.locator('.zj-schedule-timeline-view .zj-st-row', { hasText: '白鹭智驾' });
         assert.equal(await row.locator('.zj-st-node.is-ended').count(), 0);
 
@@ -205,14 +209,15 @@ describe('schedule-demo 独立入口与十场景实测', () => {
             await page.locator('.zj-desktop-card[data-located="true"]', { hasText: '青禾科技' }).waitFor({
               timeout: WAIT,
             });
-            await page.locator('.zj-view-nav [data-page="timeline"]').click();
+            await page.locator('[data-page="schedule"]').click();
+            await page.locator('[data-schedule-view="timeline"]').click();
             await page.locator('.zj-schedule-timeline-view').waitFor({ timeout: WAIT });
             await assertNoHorizontalPageOverflow(page, `${width}px 时间线页`);
             if (width === 1440) {
               await captureShot(page, 'schedule-demo-desktop-1440-timeline');
             }
           } else {
-            // 1024px 与手机 390/320px：三页导航、独立日历页与时间线页
+            // 1024px 与手机 390/320px：两页导航、独立日历页与时间线页
             assert.equal(await page.locator('.zj-workspace-calendar').count(), 0);
             if (width === 1024) {
               await captureShot(page, 'schedule-demo-desktop-1024-board');
@@ -220,7 +225,8 @@ describe('schedule-demo 独立入口与十场景实测', () => {
               await captureShot(page, 'schedule-demo-mobile-390-board');
             }
 
-            await page.locator('.zj-view-nav [data-page="calendar"]').click();
+            await page.locator('[data-page="schedule"]').click();
+            await page.locator('[data-schedule-view="calendar"]').click();
             await page.locator('.zj-calendar-view').waitFor({ timeout: WAIT });
             assert.equal(await page.locator('.zj-app-topbar [data-action="add-job"]').count(), 0);
             await assertNoHorizontalPageOverflow(page, `${width}px 日历页`);
@@ -239,7 +245,8 @@ describe('schedule-demo 独立入口与十场景实测', () => {
               timeout: WAIT,
             });
 
-            await page.locator('.zj-view-nav [data-page="timeline"]').click();
+            await page.locator('[data-page="schedule"]').click();
+            await page.locator('[data-schedule-view="timeline"]').click();
             await page.locator('.zj-schedule-timeline-view').waitFor({ timeout: WAIT });
             await assertNoHorizontalPageOverflow(page, `${width}px 时间线页`);
             if (width === 390) {

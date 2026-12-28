@@ -48,7 +48,7 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     if (outDir) await fs.rm(outDir, { recursive: true, force: true });
   });
 
-  it('完整用户流程：空板起步、建档加星补资料、二面时间与已面视觉、改旧/撤回、结果与恢复、分端布局、备份导入导出', async () => {
+  it('完整用户流程：空板起步、建档加星补资料、二面时间与已面视觉、改旧/撤回、结果与恢复、固定布局、备份导入导出', async () => {
     const { context, page, errors } = await createIsolatedPage();
     try {
       // 1. 正式 / 初始无样例零记录 + MiSans 加载确认
@@ -119,12 +119,16 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
 
       // 近期安排出现
       const agenda = page.locator('.zj-agenda-section');
+      await page.locator('[data-page="schedule"]').click();
       assert.ok((await agenda.textContent())?.includes('青禾科技 · 二面'));
+      await page.locator('[data-page="board"]').click();
 
       // 刷新页面从 IndexedDB 读回
       await page.reload({ waitUntil: 'networkidle' });
       await page.getByRole('heading', { name: '青禾科技' }).waitFor();
+      await page.locator('[data-page="schedule"]').click();
       assert.ok((await page.locator('.zj-agenda-section').textContent())?.includes('青禾科技 · 二面'));
+      await page.locator('[data-page="board"]').click();
 
       // 标记二面已面：保留原时间并降低字重，移出近期安排（状态直达按钮）
       await card.getByRole('button', { name: '二面已面' }).click();
@@ -135,7 +139,9 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
         Number(getComputedStyle(el).fontWeight),
       );
       assert.ok(pastWeight < pendingWeight, `已面时间应降低字重，${pastWeight} < ${pendingWeight}`);
+      await page.locator('[data-page="schedule"]').click();
       assert.ok((await agenda.textContent())?.includes('暂无安排'));
+      await page.locator('[data-page="board"]').click();
 
       // 4. 经「其他进展」追加书面 Offer（仅填日期，不补 00:00）→ 改旧节点二面 → 撤回末步 Offer
       await card.getByRole('button', { name: /更多操作/ }).click();
@@ -148,7 +154,9 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       const offerText = await card.locator('.zj-step.is-offer').textContent();
       assert.ok(offerText?.includes('答复截至 12月5日 周六'));
       assert.ok(!offerText?.includes('00:00'), '仅日期不得补出 00:00');
+      await page.locator('[data-page="schedule"]').click();
       assert.ok((await agenda.textContent())?.includes('答复截至'));
+      await page.locator('[data-page="board"]').click();
 
       // 编辑早期节点「二面」：必须明示节点并保留后续 Offer
       await card.getByRole('button', { name: /编辑二面/ }).click();
@@ -161,11 +169,14 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       await card.getByText('11月28日 周六').waitFor();
       assert.ok((await card.textContent())?.includes('书面 Offer'));
 
+      await page.locator('[data-category="all"]').click();
       // 5. 经「更多」菜单的申请结果组登记已拒（移出近期安排）→ 卡面「更正结果」改为已挂 → 直达恢复跟进（近期安排恢复）
       await card.getByRole('button', { name: /更多操作/ }).click();
       await page.getByRole('button', { name: '已拒，我主动拒绝' }).click();
       await card.locator('.zj-result-badge', { hasText: '已拒' }).waitFor();
+      await page.locator('[data-page="schedule"]').click();
       await agenda.getByText('暂无安排').waitFor();
+      await page.locator('[data-page="board"]').click();
 
       await card.getByRole('button', { name: '更正结果' }).click();
       await page.getByRole('button', { name: '已挂，招聘方结束' }).click();
@@ -173,38 +184,37 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
 
       await card.getByRole('button', { name: '恢复跟进' }).click();
       await card.locator('.zj-result-badge').waitFor({ state: 'detached' });
+      await page.locator('[data-page="schedule"]').click();
       await agenda.getByText('12月5日 周六').waitFor();
+      await page.locator('[data-page="board"]').click();
 
       // 撤回末步书面 Offer，回到二面（末节点编辑面板内撤回）
       await card.getByRole('button', { name: /编辑书面 Offer/ }).click();
       await page.getByRole('button', { name: /撤回末步/ }).click();
       await card.locator('.zj-step.is-offer').waitFor({ state: 'detached' });
 
-      // 6. 分端布局偏好：共用保持「岗位进展在先」，手机专属改为「近期安排在先」
       await page.getByRole('button', { name: '设置' }).click();
       const settingsDialog = page.locator('dialog[open]');
-      await settingsDialog.getByRole('button', { name: '手机专属' }).click();
-      await settingsDialog.getByRole('button', { name: '岗位进展下移' }).click();
-      await settingsDialog.getByRole('button', { name: '恢复沿用共用布局' }).waitFor();
+      assert.equal(await settingsDialog.locator('[data-scope]').count(), 0);
       await settingsDialog.getByRole('button', { name: '完成' }).click();
 
       // 桌面端仍保持岗位进展在先且无横向溢出
       const desktopOrder = await page
         .locator('.zj-app-modules > section')
         .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
-      assert.deepEqual(desktopOrder, ['岗位进展', '近期安排']);
+      assert.deepEqual(desktopOrder, ['岗位进展']);
       const desktopOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
       );
       assert.equal(desktopOverflow, false, '桌面视口不得出现横向溢出');
 
-      // 切至手机视口：应用手机专属顺序 + 验证 A/B 双候选交互切换 + 验证更新菜单可编辑已有进展岗位的资料
+      // 切至手机视口：验证更新菜单可编辑已有进展岗位的资料
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator('.zj-mobile-card').first().waitFor();
       const mobileOrder = await page
         .locator('.zj-app-modules > section')
         .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
-      assert.deepEqual(mobileOrder, ['近期安排', '岗位进展']);
+      assert.deepEqual(mobileOrder, ['岗位进展']);
 
       // 回归验证：手机端已有进展的岗位仍可通过「更多」菜单进入编辑岗位资料
       const mobileCard = page.locator('.zj-mobile-card').first();
@@ -226,7 +236,7 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       );
       assert.equal(mobileOverflow, false, '手机视口不得出现横向溢出');
 
-      // 7. 导出 JSON → 非空看板拒绝导入 → 新空板恢复完整数据与分端布局
+      // 7. 导出 JSON → 非空看板拒绝导入 → 新空板恢复完整数据与固定布局
       await page.setViewportSize({ width: 1280, height: 860 });
       await page.getByRole('button', { name: '设置' }).click();
       const [download] = await Promise.all([
@@ -257,7 +267,18 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
         const freshSettings = fresh.page.locator('dialog[open]');
         const fc2 = fresh.page.waitForEvent('filechooser');
         await freshSettings.getByRole('button', { name: '从文件导入' }).click();
-        await (await fc2).setFiles(backupPath);
+        const hidden = { modules: [
+          { id: 'jobs', visible: false }, { id: 'schedule', visible: false },
+        ] };
+        parsed.preferences = {
+          shared: hidden,
+          mobile: { overridden: true, layout: hidden },
+          desktop: { overridden: true, layout: hidden },
+        };
+        await (await fc2).setFiles({
+          name: 'hidden-layout.json', mimeType: 'application/json',
+          buffer: Buffer.from(JSON.stringify(parsed)),
+        });
         await freshSettings.locator('.zj-settings-note').waitFor();
         await freshSettings.getByRole('button', { name: '完成' }).click();
 
@@ -265,7 +286,10 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
         const restoredOrder = await fresh.page
           .locator('.zj-app-modules > section')
           .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
-        assert.deepEqual(restoredOrder, ['近期安排', '岗位进展'], '恢复后应保留手机专属顺序');
+        assert.deepEqual(restoredOrder, ['岗位进展'], '恢复后应使用固定岗位页');
+        await fresh.page.setViewportSize({ width: 1200, height: 860 });
+        await fresh.page.locator('.zj-workspace-calendar').waitFor();
+        await fresh.page.locator('.zj-desktop-card', { hasText: '青禾科技' }).waitFor();
         assert.equal(fresh.errors.length, 0);
       } finally {
         await fresh.context.close();
@@ -345,7 +369,7 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     }
   });
 
-  it('补齐实测：公司＋职位建档、双岗位加星还原排序、笔试派生/完成、一面直达OC撤回保留星标、改早期一面仍显二面、恢复共用与隐藏模块', async () => {
+  it('补齐实测：公司＋职位建档、双岗位加星还原排序、笔试派生/完成、一面直达OC撤回保留星标、改早期一面仍显二面、刷新返回岗位页', async () => {
     const { context, page, errors } = await createIsolatedPage();
     try {
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
@@ -431,14 +455,18 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       await stepDialog.getByRole('button', { name: '登记' }).click();
 
       const agenda = page.locator('.zj-agenda-section');
+      await page.locator('[data-page="schedule"]').click();
       await agenda.getByText('星河数科 · 笔试 / 测评').waitFor();
       const agendaText = (await agenda.textContent()) ?? '';
       assert.ok(agendaText.includes('笔试截止'));
       assert.ok(agendaText.includes('12月2日 周三 19:30'));
 
+      await page.locator('[data-page="board"]').click();
       await starRiverCard.getByRole('button', { name: '笔试已完成' }).click();
       await starRiverCard.locator('.zj-step-title', { hasText: '已完成' }).waitFor();
+      await page.locator('[data-page="schedule"]').click();
       await agenda.getByText('暂无安排').waitFor();
+      await page.locator('[data-page="board"]').click();
 
       // 4. 极光云加星后：一面 → 直接登记 OC → 连续撤回到空仍保留岗位星标
       await auroraCard.locator('button[data-action="toggle-star"][aria-pressed="false"]').click();
@@ -515,54 +543,8 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       );
       await page.setViewportSize({ width: 1280, height: 860 });
 
-      // 6. 端布局覆盖后再恢复沿用共用布局
-      await page.getByRole('button', { name: '设置' }).click();
-      const settingsDialog = page.locator('dialog[open]');
-      await settingsDialog.getByRole('button', { name: '手机专属' }).click();
-      await settingsDialog.getByRole('button', { name: '岗位进展下移' }).click();
-      await settingsDialog.getByRole('button', { name: '恢复沿用共用布局' }).waitFor();
-      await settingsDialog.getByRole('button', { name: '完成' }).click();
-
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.locator('.zj-mobile-card').first().waitFor();
-      assert.deepEqual(
-        await page
-          .locator('.zj-app-modules > section')
-          .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))),
-        ['近期安排', '岗位进展'],
-      );
-
-      await page.getByRole('button', { name: '设置' }).click();
-      await settingsDialog.getByRole('button', { name: /手机专属/ }).click();
-      const resetLayoutBtn = settingsDialog.getByRole('button', { name: '恢复沿用共用布局' });
-      await resetLayoutBtn.click();
-      await resetLayoutBtn.waitFor({ state: 'detached' });
-      await settingsDialog.getByText('已恢复沿用共用布局').waitFor();
-      await settingsDialog.getByRole('button', { name: '完成' }).click();
-
-      assert.deepEqual(
-        await page
-          .locator('.zj-app-modules > section')
-          .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))),
-        ['岗位进展', '近期安排'],
-        '恢复沿用共用布局后手机端应回到共用顺序',
-      );
       await page.reload({ waitUntil: 'networkidle' });
-      assert.deepEqual(
-        await page
-          .locator('.zj-app-modules > section')
-          .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))),
-        ['岗位进展', '近期安排'],
-      );
-
-      // 7. 隐藏模块并验证刷新持久化
-      await page.setViewportSize({ width: 1280, height: 860 });
-      await page.getByRole('button', { name: '设置' }).click();
-      await settingsDialog.locator('[data-module-id="schedule"] input[type="checkbox"]').uncheck();
-      await page.locator('section[aria-label="近期安排"]').waitFor({ state: 'detached' });
-      await settingsDialog.getByRole('button', { name: '完成' }).click();
-
-      assert.equal(await page.locator('section[aria-label="近期安排"]').count(), 0);
+      assert.equal(await page.locator('.zj-agenda-section').count(), 0);
       await page.locator('section[aria-label="岗位进展"]').waitFor();
 
       await page.reload({ waitUntil: 'networkidle' });

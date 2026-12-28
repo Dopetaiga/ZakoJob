@@ -146,6 +146,7 @@ export const JOB_CATEGORY_OPTIONS: ReadonlyArray<{
   id: JobCategoryFilter;
   label: string;
 }> = [
+  { id: 'active', label: '跟进中' },
   { id: 'all', label: '全部' },
   { id: 'applying', label: '投递中' },
   { id: 'interviewing', label: '面试中' },
@@ -159,7 +160,7 @@ export const JOB_CATEGORY_OPTIONS: ReadonlyArray<{
  */
 export function getJobCategory(
   job: JobCardData,
-): Exclude<JobCategoryFilter, 'all'> {
+): Exclude<JobCategoryFilter, 'all' | 'active'> {
   if (job.result !== null) {
     return 'ended';
   }
@@ -173,18 +174,23 @@ export function getJobCategory(
   return 'offer';
 }
 
+export function matchesJobCategory(job: JobCardData, category: JobCategoryFilter): boolean {
+  if (category === 'active') return job.result === null;
+  return category === 'all' || getJobCategory(job) === category;
+}
+
 export function filterJobsByCategory(
   jobs: readonly JobCardData[],
   category: JobCategoryFilter,
 ): JobCardData[] {
-  if (category === 'all') return [...jobs];
-  return jobs.filter((job) => getJobCategory(job) === category);
+  return jobs.filter((job) => matchesJobCategory(job, category));
 }
 
 export function countJobsByCategory(
   jobs: readonly JobCardData[],
 ): Record<JobCategoryFilter, number> {
   const counts: Record<JobCategoryFilter, number> = {
+    active: 0,
     all: jobs.length,
     applying: 0,
     interviewing: 0,
@@ -194,6 +200,7 @@ export function countJobsByCategory(
   for (const job of jobs) {
     counts[getJobCategory(job)] += 1;
   }
+  counts.active = counts.all - counts.ended;
   return counts;
 }
 
