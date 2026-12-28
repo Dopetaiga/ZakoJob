@@ -857,7 +857,7 @@ describe('邮件预填进入正式工作台', () => {
     app.destroy();
   });
 
-  it('没有唯一岗位匹配时降级到新建岗位表单，非法载荷不会破坏看板', async () => {
+  it('空板先确认建档，再核对原有步骤，分两次提交', async () => {
     installDomGlobals();
     const encoded = encodePrefill({
       mode: 'log-step',
@@ -879,11 +879,20 @@ describe('邮件预填进入正式工作台', () => {
     assert.equal(form.querySelector<MockElement>('[name="position"]')!.value, '数据分析师');
     assert.equal(mem.commands.length, 0);
     assert.deepEqual(replacements, ['/app?theme=warm']);
-    assert.ok(root.querySelector('.zj-jobs-section'), '预填回退后看板仍正常渲染');
+    form.dispatch('submit');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const stepDialog = root.querySelectorAll('dialog')[1]!;
+    assert.equal(stepDialog.open, true);
+    assert.equal(stepDialog.querySelector('[name="date"]')!.value, '2026-12-18');
+    assert.equal(mem.commands.length, 1);
+    stepDialog.querySelector('form')!.dispatch('submit');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(mem.commands[1]?.kind, 'log-step');
+    assert.equal(mem.commands[1]?.jobId, mem.commands[0]?.jobId);
     app.destroy();
   });
 
-  it('岗位读取失败时清除链接但不打开可能造成误建档的预填表单', async () => {
+  it('岗位读取失败保留链接，重试成功后仅接管一次', async () => {
     installDomGlobals();
     const encoded = encodePrefill({
       mode: 'create-job',
@@ -892,9 +901,12 @@ describe('邮件预填进入正式工作台', () => {
     });
     const replacements = installPrefillLocation(encoded);
     const mem = createMemoryDomainStore();
+    let first = true;
     const failingStore: JobBoardStore = {
       ...mem.store,
       async listJobs() {
+        if (!first) return mem.store.listJobs();
+        first = false;
         return { ok: false, failure: { reason: 'unavailable', message: '看板读取失败' } };
       },
     };
@@ -903,9 +915,85 @@ describe('邮件预填进入正式工作台', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     const root = container as unknown as MockElement;
-    assert.deepEqual(replacements, ['/app?theme=warm']);
+    assert.deepEqual(replacements, []);
     assert.ok(root.querySelectorAll('dialog').every((dialog) => !dialog.open));
     assert.ok(root.querySelector('.zj-feedback-banner')?.textContent.includes('看板读取失败'));
+    await app.refresh();
+    assert.equal(root.querySelector('dialog')!.open, true);
+    await app.refresh();
+    assert.deepEqual(replacements, ['/app?theme=warm']);
+    assert.equal(mem.commands.length, 0);
+    app.destroy();
+  });
+});
+
+describe('详情与结果版本', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  it('选择同名岗位后再确认步骤，详情改期、结束、恢复与资料编辑使用最新版本', async () => {
+    installDomGlobals();
+    const mem = createMemoryDomainStore();
+    for (const jobId of ['a', 'b']) {
+      await mem.store.submitJobCommand({
+        kind: 'create-job', jobId,
+        input: { company: '同名', position: '工程师', jobDescription: '详情正文' },
+      });
+    }
+    installPrefillLocation(encodePrefill({
+      mode: 'log-step', company: '同名', position: '工程师',
+      step: { kind: 'interview', roundLabel: '二面', date: '2026-12-18' },
+    }));
+    const root = new MockElement('div');
+    const app = createJobBoardApp({ container: root as unknown as HTMLElement, store: mem.store, forceDevice: 'desktop' });
+    await app.refresh();
+    const chooser = root.querySelector('.zj-prefill-chooser')!;
+    assert.equal(chooser.open, true);
+    chooser.querySelector('[data-target-job-id="a"]')!.click();
+    const step = root.querySelectorAll('dialog')[1]!;
+    assert.equal(step.querySelector('[name="date"]')!.value, '2026-12-18');
+    assert.equal(mem.commands.length, 2);
+    step.querySelector('form')!.dispatch('submit');
+    await settle();
+    assert.equal(mem.commands.at(-1)?.jobId, 'a');
+    root.querySelector('[data-job-id="a"]')!.querySelector('[data-action="inspect-details"]')!.click();
+    const detail = root.querySelector('.zj-dialog-detail')!;
+    assert.ok(detail.textContent.includes('详情正文'));
+    detail.querySelector('.zj-detail-history button')!.click();
+    step.querySelector('[name="date"]')!.value = '2026-12-20';
+    step.querySelector('form')!.dispatch('submit');
+    await settle();
+    for (const action of ['rejected', 'restore', 'profile']) {
+      detail.querySelector(`[data-detail-action="${action}"]`)!.click();
+      await settle();
+    }
+    root.querySelector('dialog form')!.dispatch('submit');
+    await settle();
+    assert.deepEqual(mem.commands.slice(2).map((cmd) => [cmd.kind, 'expectedVersion' in cmd && cmd.expectedVersion]),
+      [['log-step', 1], ['update-step', 2], ['record-outcome', 3], ['clear-outcome', 4], ['update-profile', 5]]);
+    assert.equal(detail.open, true);
+    app.destroy();
+  });
+
+  it('原位已挂撤销绑定已确认版本，跨端修改后拒绝并读回', async () => {
+    installDomGlobals();
+    const mem = createMemoryDomainStore();
+    await mem.store.submitJobCommand({ kind: 'create-job', jobId: 'a', input: { company: '甲', position: '乙' } });
+    const root = new MockElement('div');
+    const app = createJobBoardApp({ container: root as unknown as HTMLElement, store: mem.store, forceDevice: 'desktop' });
+    await app.refresh();
+    for (const conflict of [false, true]) {
+      root.querySelector('[data-action="set-result-rejected"]')!.click();
+      await settle();
+      const version = app.getJobs()[0]!.version;
+      if (conflict) await mem.store.submitJobCommand({ kind: 'set-star', jobId: 'a', expectedVersion: version, starred: true });
+      const undo = root.querySelector('[data-action="undo-result"]')!;
+      assert.equal(undo.hidden, false);
+      undo.click();
+      await settle();
+      assert.deepEqual(mem.commands.at(-1), { kind: 'clear-outcome', jobId: 'a', expectedVersion: version });
+      assert.equal(app.getJobs()[0]!.result, conflict ? 'rejected' : null);
+      assert.equal(app.getJobs()[0]!.starred, conflict);
+    }
     app.destroy();
   });
 });
@@ -1234,7 +1322,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     assert.equal(timelineNode.classList.contains('is-offer'), false);
   });
 
-  it('仅链接岗位附带地点/薪资/JD时保留元数据行与查看JD入口，无效URL不生成空行且主链接统一为arrow-up-right', () => {
+  it('精简卡片统一提供详情，链接岗位保留主链接', () => {
     installDomGlobals();
     const linkWithMeta: JobCardData = {
       id: 'link-meta',
@@ -1269,11 +1357,8 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     });
     const dEl = desktop.element as unknown as MockElement;
     const dLinkCard = dEl.querySelector('[data-job-id="link-meta"]')!;
-    const dMeta = dLinkCard.querySelector('.zj-meta-line');
-    assert.ok(dMeta, '仅链接且含元数据/JD时桌面卡应展示 .zj-meta-line');
-    assert.ok(dMeta!.textContent.includes('上海 · 30k-45k'));
-    assert.ok(dMeta!.querySelector('[data-action="inspect-details"]'));
-    assert.equal(dMeta!.querySelector('.zj-inline-link'), null, '仅链接卡不在元数据行重复主链接');
+    assert.equal(dLinkCard.querySelector('.zj-meta-line'), null);
+    assert.equal(dLinkCard.querySelector('[data-action="inspect-details"]')?.textContent, '详情');
     assert.ok(dLinkCard.querySelector('[data-action="edit-details"].is-supplement-highlight'));
 
     const dBadCard = dEl.querySelector('[data-job-id="bad-url"]')!;
@@ -1290,11 +1375,8 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     });
     const mEl = mobile.element as unknown as MockElement;
     const mLinkCard = mEl.querySelector('[data-job-id="link-meta"]')!;
-    const mMeta = mLinkCard.querySelector('.zj-meta-line');
-    assert.ok(mMeta, '仅链接且含元数据/JD时手机卡应展示 .zj-meta-line');
-    assert.ok(mMeta!.textContent.includes('上海 · 30k-45k'));
-    assert.ok(mMeta!.querySelector('[data-action="inspect-details"]'));
-    assert.equal(mMeta!.querySelector('.zj-inline-link'), null);
+    assert.equal(mLinkCard.querySelector('.zj-meta-line'), null);
+    assert.equal(mLinkCard.querySelector('[data-action="inspect-details"]')?.textContent, '详情');
     const primaryLink = mLinkCard.querySelector('.zj-link-primary')!;
     const primaryPaths = primaryLink.querySelectorAll('path').map((p) => p.attrs.get('d'));
     assert.ok(primaryPaths.includes('M7 7h10v10'), '手机仅链接主链接尾部图标应统一为 arrow-up-right');

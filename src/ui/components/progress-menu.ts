@@ -278,16 +278,16 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
 
   // Group 2: Job profile details
   const canEditDetails = Boolean(callbacks?.onRequestEditDetails);
-  const canInspectJd = Boolean(job.jd?.trim() && callbacks?.onInspectDetails);
+  const canInspectDetails = Boolean(callbacks?.onInspectDetails);
 
-  if (canEditDetails || canInspectJd) {
+  if (canEditDetails || canInspectDetails) {
     const infoLabel = document.createElement('div');
     infoLabel.className = `zj-menu-group-label${hasAnyGroup ? ' has-divider' : ''}`;
     infoLabel.textContent = '岗位资料';
     menu.append(infoLabel);
     hasAnyGroup = true;
 
-    if (canEditDetails) {
+    if (canEditDetails && !canInspectDetails) {
       const needsSupplement = !job.company.trim() || !job.position.trim();
       const editInfoBtn = document.createElement('button');
       editInfoBtn.type = 'button';
@@ -308,17 +308,17 @@ export function createMoreMenu(options: MoreMenuOptions): HTMLElement {
       menu.append(editInfoBtn);
     }
 
-    if (canInspectJd) {
-      const jdBtn = document.createElement('button');
-      jdBtn.type = 'button';
-      jdBtn.className = 'zj-menu-action';
-      jdBtn.dataset.action = 'menu-inspect-details';
-      jdBtn.append(createIcon('file-text'), document.createTextNode('查看 JD'));
-      jdBtn.addEventListener('click', () => {
+    if (canInspectDetails) {
+      const detailBtn = document.createElement('button');
+      detailBtn.type = 'button';
+      detailBtn.className = 'zj-menu-action';
+      detailBtn.dataset.action = 'menu-inspect-details';
+      detailBtn.append(createIcon('file-text'), document.createTextNode('岗位详情'));
+      detailBtn.addEventListener('click', () => {
         onClose();
         callbacks?.onInspectDetails?.(job);
       });
-      menu.append(jdBtn);
+      menu.append(detailBtn);
     }
   }
 

@@ -100,25 +100,16 @@ export function createJobIdentity(
     role.textContent = job.position.trim() || '职位待补充';
     heading.append(role);
   }
-  const meta = document.createElement('div');
-  meta.className = 'zj-meta-line';
-  const details = [job.location?.trim(), job.salary?.trim()].filter(Boolean);
-  if (details.length) {
-    const text = document.createElement('span');
-    text.textContent = details.join(' · ');
-    meta.append(text);
-  }
-  if (!linkOnly && safeUrl) meta.append(createJobLink(safeUrl, 'zj-inline-link'));
-  if (job.jd?.trim() && callbacks?.onInspectDetails) {
+  if (callbacks?.onInspectDetails) {
     const inspect = document.createElement('button');
     inspect.type = 'button';
-    inspect.className = 'zj-text-btn';
+    inspect.className = 'zj-title-edit-btn';
     inspect.dataset.action = 'inspect-details';
-    inspect.textContent = '查看 JD';
+    inspect.textContent = '详情';
+    inspect.setAttribute('aria-label', `岗位详情 · ${displayName}`);
     inspect.addEventListener('click', () => callbacks.onInspectDetails?.(job));
-    meta.append(inspect);
+    line.append(inspect);
   }
-  if (meta.childNodes.length) heading.append(meta);
   identity.append(createCompanyMark(job.company), heading);
   if (mobile) identity.append(star);
   return identity;

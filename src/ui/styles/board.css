@@ -2186,6 +2186,53 @@ body:has(.zj-app-shell) {
   margin-top: 4px;
 }
 
+.zj-dialog-detail .zj-dialog-heading h2,
+.zj-dialog-detail .zj-dialog-actions [role="status"] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 4.5em;
+  overflow-y: auto;
+}
+
+.zj-dialog-detail .zj-dialog-actions [role="status"] {
+  flex: 1 1 120px;
+  align-self: center;
+  font-size: var(--zj-secondary-size);
+}
+
+.zj-detail-controls,
+.zj-detail-history,
+.zj-prefill-chooser[open] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.zj-detail-history,
+.zj-prefill-chooser[open] {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.zj-prefill-chooser h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.zj-detail-history .zj-btn,
+.zj-prefill-chooser .zj-btn {
+  flex-shrink: 0;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.zj-detail-body > * {
+  flex-shrink: 0;
+}
+
 .zj-detail-body {
   display: flex;
   flex-direction: column;
@@ -2366,6 +2413,12 @@ body:has(.zj-app-shell) {
     overflow-y: auto;
     border-radius: var(--zj-radius-sheet-top) var(--zj-radius-sheet-top) 0 0;
     padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+  .zj-dialog-detail .zj-inline-link,
+  .zj-dialog-detail .zj-btn,
+  .zj-prefill-chooser .zj-btn,
+  .zj-feedback-action-btn {
+    min-height: var(--zj-touch-target);
   }
   html:has(.zj-app-shell) {
     scroll-padding-bottom: calc(var(--zj-mobile-nav-height) + 12px);

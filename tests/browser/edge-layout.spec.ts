@@ -313,7 +313,7 @@ test('窄桌面容器（<= 680px）折行后单节点与空态左对齐', async 
 });
 
 for (const width of [390, 320]) {
-  test(`手机短职位含「查看 JD」与原链接时垂直间距稳定且触控达标 @ ${width}px`, async ({ page }) => {
+  test(`手机短职位有无 JD 均保留详情且触控达标 @ ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(server.demoUrl);
     await page.evaluate(async () => {
@@ -367,19 +367,13 @@ for (const width of [390, 320]) {
     const richGap = richRole!.y - (richCompany!.y + richCompany!.height);
     expect(Math.abs(richGap - plainGap)).toBeLessThanOrEqual(1);
 
-    const linkBox = await richCard.locator('.zj-inline-link').boundingBox();
-    const jdBox = await richCard.locator('[data-action="inspect-details"]').boundingBox();
-    expect(linkBox && jdBox).toBeTruthy();
-    expect(linkBox!.height).toBeGreaterThanOrEqual(44);
-    expect(jdBox!.height).toBeGreaterThanOrEqual(44);
-    expect(jdBox!.width).toBeGreaterThanOrEqual(44);
-
-    // 链接与「查看 JD」按钮触控区互不重叠
-    const horizontalOverlap =
-      linkBox!.x < jdBox!.x + jdBox!.width - 1 && jdBox!.x < linkBox!.x + linkBox!.width - 1;
-    const verticalOverlap =
-      linkBox!.y < jdBox!.y + jdBox!.height - 1 && jdBox!.y < linkBox!.y + linkBox!.height - 1;
-    expect(horizontalOverlap && verticalOverlap).toBe(false);
+    for (const card of [plainCard, richCard]) {
+      const detail = card.locator('[data-action="inspect-details"]');
+      const box = await detail.boundingBox();
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      await expect(card.locator('.zj-inline-link')).toHaveCount(0);
+    }
 
     await expectNoHorizontalOverflow(page);
   });
@@ -551,10 +545,13 @@ test('按公司分组：默认关闭与持久化、多岗位折叠与展开末�
   await changfengCard.locator('[data-action="set-result-rejected"]').click();
   await expect(changfengCard).toHaveClass(/is-ended/);
   await changfengCard.locator('[data-action="open-more-menu"]').click();
-  await page.locator('.zj-menu-popover [data-action="menu-edit-details"]').click();
+  await page.locator('.zj-menu-popover [data-action="menu-inspect-details"]').click();
+  await page.locator('[data-detail-action="profile"]').click();
   form = page.locator('dialog[open] form');
   await form.locator('[name="company"]').fill('栖原软件');
   await form.locator('button[type="submit"]').click();
+  await expect(page.locator('[data-detail-action="profile"]')).toBeFocused();
+  await page.keyboard.press('Escape');
   await expect(page.locator('dialog[open]')).toHaveCount(0);
 
   // 开启「按公司分组」

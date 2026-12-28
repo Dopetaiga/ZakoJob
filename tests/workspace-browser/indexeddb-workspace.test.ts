@@ -65,7 +65,7 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       // 2. 只贴链接建档 → 加星 → 补充资料（保留原链接）
       const addJobButton = page.locator('.zj-section-heading [data-action="add-job"]');
       await addJobButton.press('Enter');
-      const jobDialog = page.locator('dialog[open]');
+      const jobDialog = page.locator('dialog[open].zj-dialog-form');
       await jobDialog.getByLabel('招聘链接（http / https）').fill('https://jobs.example.com/p/42');
       await jobDialog.getByRole('button', { name: '添加' }).press('Enter');
 
@@ -75,6 +75,15 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       assert.ok(await addJobButton.evaluate(el => el === document.activeElement), '建档后焦点应回到标题旁的添加岗位');
       assert.ok((await card.textContent())?.includes('jobs.example.com/p/42'));
       assert.ok((await card.textContent())?.includes('尚未登记进展'));
+
+      // 默认跟进中筛选会移除已挂岗位，撤销入口仍须可通过键盘操作。
+      await card.getByRole('button', { name: /^已挂 ·/ }).press('Enter');
+      await card.waitFor({ state: 'detached' });
+      const undoResult = page.locator('[data-action="undo-result"]');
+      assert.ok(await undoResult.evaluate(el => el === document.activeElement));
+      await undoResult.press('Enter');
+      await card.waitFor();
+      assert.equal(await card.locator('.zj-result-badge').count(), 0);
 
       await card.getByRole('button', { name: /星标/ }).press('Enter');
       assert.equal(
@@ -92,12 +101,26 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
 
       await page.getByRole('heading', { name: '青禾科技' }).waitFor();
       assert.ok((await card.textContent())?.includes('后端开发实习生'));
-      assert.ok((await card.textContent())?.includes('北京 · 300 元/天'));
+      const detail = page.locator('dialog[open].zj-dialog-detail');
+      await card.getByRole('button', { name: /岗位详情/ }).click();
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await detail.locator('.zj-dialog-actions button:focus').textContent(), '关闭');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '关闭详情');
+      await detail.locator('[data-detail-action="rejected"]').click();
+      await detail.locator('[data-detail-action="undo"]').click();
+      await detail.getByText('已撤销结果变更').waitFor();
+      assert.equal(await detail.locator('[data-detail-action="restore"]').count(), 0);
+      assert.ok((await detail.textContent())?.includes('北京'));
+      assert.ok((await detail.textContent())?.includes('300 元/天'));
       assert.equal(
-        await card.locator('a[href="https://jobs.example.com/p/42"]').count(),
+        await detail.locator('a[href="https://jobs.example.com/p/42"]').count(),
         1,
         '补充资料后原链接仍须可打开',
       );
+
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-action')), 'inspect-details');
 
       // 3. 经「其他进展」手选二面含时间 → 刷新验证持久化 → 直达「二面已面」与降字重视觉
       await card.getByRole('button', { name: /更多操作/ }).click();
@@ -221,7 +244,8 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       await mobileCard.waitFor();
       await mobileCard.getByRole('button', { name: /更多操作/ }).click();
       // 手机正式页面用底部面板承载更多菜单，菜单项在背幕内
-      await page.locator('.zj-menu-sheet-backdrop').getByRole('button', { name: '编辑岗位资料' }).click();
+      await page.locator('.zj-menu-sheet-backdrop').getByRole('button', { name: '岗位详情' }).click();
+      await detail.getByRole('button', { name: '编辑资料' }).click();
       await jobDialog.waitFor();
       assert.equal(
         await jobDialog.getByLabel('公司').inputValue(),
@@ -230,6 +254,8 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       );
       await jobDialog.getByRole('button', { name: '取消' }).click();
 
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-action')), 'open-more-menu');
       await mobileCard.locator('.zj-timeline-wrap').waitFor();
       const mobileOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,

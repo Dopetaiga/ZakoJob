@@ -1,5 +1,9 @@
 import { newId, type CreateJobInput } from '../../domain/index.ts';
 import {
+  formatStepInlineText,
+  getStepTimeDisplay,
+  getResultLabel,
+  isEditableStepKind,
   formatJdForDisplay,
   formatUrlDisplay,
   getJobDisplayName,
@@ -7,7 +11,8 @@ import {
 } from '../format.ts';
 import { createIcon } from '../icons.ts';
 import type { CreateJobPrefill } from '../prefill.ts';
-import type { JobCardData, JobDetailsDraft } from '../types.ts';
+import { handleFocusTrapTab } from '../focus.ts';
+import type { JobBoardCallbacks, JobCardData, JobDetailsDraft } from '../types.ts';
 
 export type JobFormSubmitPayload =
   | {
@@ -34,6 +39,7 @@ export interface JobFormDialogHandle {
     prefill: CreateJobPrefill,
     trigger?: HTMLElement | null,
     fallbackFocus?: (() => HTMLElement | null) | null,
+    onCreated?: (jobId: string) => void,
   ) => void;
   openEdit: (
     job: JobCardData,
@@ -163,6 +169,7 @@ export function createJobFormDialog(
   let lastTrigger: HTMLElement | null = null;
   let lastFallbackFocus: (() => HTMLElement | null) | null = null;
   let submitting = false;
+  let afterCreate: ((jobId: string) => void) | undefined;
 
   const syncModeFields = (): void => {
     const isEdit = mode === 'edit';
@@ -184,6 +191,7 @@ export function createJobFormDialog(
   };
 
   const close = (): void => {
+    afterCreate = undefined;
     if (dialog.open) dialog.close();
     setSubmitting(false);
     const target =
@@ -270,7 +278,9 @@ export function createJobFormDialog(
             };
       const ok = await onSubmit(payload);
       if (ok) {
+        const continueWithStep = afterCreate;
         close();
+        continueWithStep?.(payload.jobId);
       } else {
         setSubmitting(false);
       }
@@ -305,7 +315,8 @@ export function createJobFormDialog(
       if (!dialog.open) dialog.showModal();
       urlInput.focus({ preventScroll: true });
     },
-    openCreatePrefilled(prefill, trigger, fallbackFocus) {
+    openCreatePrefilled(prefill, trigger, fallbackFocus, onCreated) {
+      afterCreate = onCreated;
       mode = 'create';
       boundJobId = newId('job');
       boundExpectedVersion = 1;
@@ -359,6 +370,8 @@ export function createJobFormDialog(
 }
 
 export interface JobDetailDialogHandle {
+  update: (job: JobCardData, message?: string, undo?: () => void) => void;
+  findAction: (action: string) => HTMLElement | null;
   dialog: HTMLDialogElement;
   open: (
     job: JobCardData,
@@ -369,10 +382,10 @@ export interface JobDetailDialogHandle {
   destroy: () => void;
 }
 
-export function createJobDetailDialog(): JobDetailDialogHandle {
+export function createJobDetailDialog(callbacks?: JobBoardCallbacks): JobDetailDialogHandle {
   const dialog = document.createElement('dialog');
   dialog.className = 'zj-dialog zj-dialog-detail';
-  dialog.setAttribute('aria-label', '岗位完整资料');
+  dialog.setAttribute('aria-label', '岗位详情');
 
   const heading = document.createElement('div');
   heading.className = 'zj-dialog-heading';
@@ -430,67 +443,140 @@ export function createJobDetailDialog(): JobDetailDialogHandle {
     close();
   });
 
+  dialog.addEventListener('keydown', (event) => handleFocusTrapTab(dialog, event));
+  const findAction = (action: string): HTMLElement | null =>
+    dialog.open ? dialog.querySelector(`[data-detail-action="${CSS.escape(action)}"]`) : null;
+
+  const button = (action: string, label: string, run: () => void) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'zj-btn';
+    btn.dataset.detailAction = action;
+    btn.textContent = label;
+    btn.addEventListener('click', run);
+    return btn;
+  };
+
+  const render = (job: JobCardData, message?: string, undo?: () => void): void => {
+    dialog.dataset.jobId = job.id;
+    titleEl.textContent = getJobDisplayName(job);
+    body.replaceChildren();
+
+    const metaGrid = document.createElement('div');
+    metaGrid.className = 'zj-detail-meta-grid';
+
+    if (job.company.trim()) {
+      const p = document.createElement('div');
+      p.className = 'zj-detail-value';
+      p.textContent = job.company.trim();
+      metaGrid.append(makeDetailRow('公司', p));
+    }
+    if (job.position.trim()) {
+      const p = document.createElement('div');
+      p.className = 'zj-detail-value';
+      p.textContent = job.position.trim();
+      metaGrid.append(makeDetailRow('职位', p));
+    }
+    const safeUrl = sanitizeHttpUrl(job.url);
+    if (safeUrl) {
+      const a = document.createElement('a');
+      a.className = 'zj-inline-link';
+      a.href = safeUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.append(
+        document.createTextNode(formatUrlDisplay(safeUrl)),
+        createIcon('arrow-up-right'),
+      );
+      metaGrid.append(makeDetailRow('招聘链接', a));
+    }
+    if (job.location?.trim()) {
+      const p = document.createElement('div');
+      p.className = 'zj-detail-value';
+      p.textContent = job.location.trim();
+      metaGrid.append(makeDetailRow('地点', p));
+    }
+    if (job.salary?.trim()) {
+      const p = document.createElement('div');
+      p.className = 'zj-detail-value';
+      p.textContent = job.salary.trim();
+      metaGrid.append(makeDetailRow('薪资', p));
+    }
+    if (metaGrid.children.length > 0) {
+      body.append(metaGrid);
+    }
+
+    const history = document.createElement('div');
+    history.className = 'zj-detail-history';
+    for (const step of job.steps) {
+      const label = [formatStepInlineText(step), getStepTimeDisplay(step)?.text].filter(Boolean).join(' · ');
+      const editable = isEditableStepKind(step.kind);
+      const canWithdraw = step === job.steps.at(-1) && callbacks?.onRemoveLatestStep;
+      if ((editable || canWithdraw) && callbacks?.onRequestEditStep) {
+        history.append(button(
+          `edit-${step.id}`,
+          `${label} · ${editable ? '编辑' : '操作'}`,
+          () => callbacks.onRequestEditStep?.(job, step),
+        ));
+      } else {
+        const row = document.createElement('span');
+        row.textContent = label;
+        history.append(row);
+      }
+    }
+    if (!job.steps.length) history.textContent = '尚未登记进展';
+    body.append(makeDetailRow('进展历史', history));
+    const controls = document.createElement('div');
+    controls.className = 'zj-detail-controls';
+    if (callbacks?.onRequestEditDetails) {
+      controls.append(button('profile', '编辑资料', () => callbacks.onRequestEditDetails?.(job)));
+    }
+    if (!job.result && callbacks?.onRequestAddStep) {
+      controls.append(button('add', '登记进展', () => callbacks.onRequestAddStep?.(job)));
+    }
+    if (callbacks?.onSetResult) {
+      for (const result of ['rejected', 'declined', null] as const) {
+        if (result === job.result) continue;
+        controls.append(button(result ?? 'restore', result ? getResultLabel(result) : '恢复跟进',
+          () => callbacks.onSetResult?.(job, result)));
+      }
+    }
+    body.append(makeDetailRow(job.result ? getResultLabel(job.result) : '跟进中', controls));
+    if (job.jd?.trim()) {
+      const pre = document.createElement('div');
+      pre.className = 'zj-detail-jd';
+      pre.textContent = formatJdForDisplay(job.jd.trim());
+      const jdRow = makeDetailRow('岗位描述 JD', pre);
+      jdRow.classList.add('is-jd');
+      body.append(jdRow);
+    }
+
+    actions.replaceChildren();
+    if (message) {
+      const status = document.createElement('span');
+      status.setAttribute('role', 'status');
+      status.textContent = message;
+      actions.append(status);
+    }
+    if (undo) actions.append(button('undo', '撤销', undo));
+    actions.append(doneBtn);
+  };
+
   return {
     dialog,
+    findAction,
+    update(job, message, undo) {
+      if (!dialog.open || dialog.dataset.jobId !== job.id) return;
+      const active = document.activeElement as HTMLElement | null;
+      const action = active?.dataset.detailAction;
+      render(job, message, undo);
+      if (action) (findAction(action) ?? findAction('undo') ?? doneBtn).focus({ preventScroll: true });
+    },
     open(job, trigger, fallbackFocus) {
       lastTrigger = trigger ?? null;
       lastFallbackFocus = fallbackFocus ?? null;
-      titleEl.textContent = getJobDisplayName(job);
-      body.innerHTML = '';
-
-      const metaGrid = document.createElement('div');
-      metaGrid.className = 'zj-detail-meta-grid';
-
-      if (job.company.trim()) {
-        const p = document.createElement('div');
-        p.className = 'zj-detail-value';
-        p.textContent = job.company.trim();
-        metaGrid.append(makeDetailRow('公司', p));
-      }
-      if (job.position.trim()) {
-        const p = document.createElement('div');
-        p.className = 'zj-detail-value';
-        p.textContent = job.position.trim();
-        metaGrid.append(makeDetailRow('职位', p));
-      }
-      const safeUrl = sanitizeHttpUrl(job.url);
-      if (safeUrl) {
-        const a = document.createElement('a');
-        a.className = 'zj-inline-link';
-        a.href = safeUrl;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.append(
-          document.createTextNode(formatUrlDisplay(safeUrl)),
-          createIcon('arrow-up-right'),
-        );
-        metaGrid.append(makeDetailRow('招聘链接', a));
-      }
-      if (job.location?.trim()) {
-        const p = document.createElement('div');
-        p.className = 'zj-detail-value';
-        p.textContent = job.location.trim();
-        metaGrid.append(makeDetailRow('地点', p));
-      }
-      if (job.salary?.trim()) {
-        const p = document.createElement('div');
-        p.className = 'zj-detail-value';
-        p.textContent = job.salary.trim();
-        metaGrid.append(makeDetailRow('薪资', p));
-      }
-      if (metaGrid.children.length > 0) {
-        body.append(metaGrid);
-      }
-
-      if (job.jd?.trim()) {
-        const pre = document.createElement('div');
-        pre.className = 'zj-detail-jd';
-        pre.textContent = formatJdForDisplay(job.jd.trim());
-        const jdRow = makeDetailRow('岗位描述 JD', pre);
-        jdRow.classList.add('is-jd');
-        body.append(jdRow);
-      }
-
+      render(job);
+      body.scrollTop = 0;
       if (!dialog.open) dialog.showModal();
       closeBtn.focus({ preventScroll: true });
     },
