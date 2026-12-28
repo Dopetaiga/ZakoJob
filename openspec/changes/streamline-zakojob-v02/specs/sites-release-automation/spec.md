@@ -2,7 +2,7 @@
 
 ### Requirement: 面向大众的多 Agent 问答式部署与更新剧本
 
-Agent SHALL 先自查能力，需求明确时零提问，必要时最多两问。默认静态 IndexedDB，复用已有地址和配置，支持私有 Sites，交付地址、存储位置与更新指令。独立 setup.html 提供复制指令、步骤、验收与存储说明。
+Agent SHALL 先自查能力，需求明确时零提问，必要时最多两问。默认静态 IndexedDB，复用已有地址和配置，支持私有 Sites，交付地址、存储位置与更新指令。独立 setup.html 提供复制指令、步骤、验收与存储说明。README.md 和 AGENTS.md 指向 docs/agent-setup.md，禁止将个人配置或凭据写入仓库。
 
 #### Scenario: 固定来源安装和更新
 - **WHEN** 两种不同环境依据同一入口首次安装、录入虚构岗位并升级

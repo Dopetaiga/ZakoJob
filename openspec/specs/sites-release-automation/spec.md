@@ -34,7 +34,13 @@
 - **THEN** 工具以非零状态码退出并给出明确错误说明，不覆盖托管配置
 
 ### Requirement: 面向大众的多 Agent 问答式部署与更新剧本
-仓库 SHALL 在 `docs/agent-setup.md` 提供面向各类 AI Agent（Codex、Muse、Gemini、Antigravity、ZCode 等）的标准问答式部署与更新剧本，并在 `README.md` 首屏简介与 `AGENTS.md` 入口处提供清晰发现路径。剧本 SHALL 以零部署静态版（IndexedDB）为主线，按环境能力分流本机运行、任意平台静态 Sites（`npm run build` 发布 `dist/`）与支持 D1 站主鉴权的私有 Sites（`npm run sites:sync` 与 `docs/sites.md`），且明确要求不将用户个人配置或凭据写入仓库。
+
+Agent SHALL 先自查能力，需求明确时零提问，必要时最多两问。默认静态 IndexedDB，复用已有地址和配置，支持私有 Sites，交付地址、存储位置与更新指令。独立 setup.html 提供复制指令、步骤、验收与存储说明。README.md 和 AGENTS.md 指向 docs/agent-setup.md，禁止将个人配置或凭据写入仓库。
+
+#### Scenario: 固定来源安装和更新
+- **WHEN** 两种不同环境依据同一入口首次安装、录入虚构岗位并升级
+- **THEN** 本地 dev 和 preview 均使用 http://localhost:5173，占用即报错。同源刷新和更新可读回，独立浏览器数据隔离。仅浏览环境说明缺失能力。
+
 
 #### Scenario: 任意支持静态 Sites 的 Agent 承接用户首次部署与后续更新
 - **WHEN** 用户将仓库地址发给 Muse、Gemini、Antigravity 或 ZCode 等具备静态站点部署能力的 Agent 并要求部署或更新
