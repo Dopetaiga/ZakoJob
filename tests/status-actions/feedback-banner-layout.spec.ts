@@ -101,7 +101,7 @@ async function assertBannerReadableAndClickable(
     const targets: Array<{ name: string; el: Element | null }> = [
       { name: 'top-settings', el: document.querySelector('[data-action="open-settings"]') },
       { name: 'section-add-job', el: document.querySelector('.zj-jobs-section .zj-section-heading [data-action="add-job"]') },
-      { name: 'nav-tab', el: document.querySelector('.zj-view-nav [data-page="timeline"]') },
+      { name: 'nav-tab', el: document.querySelector('.zj-view-nav [data-page="schedule"]') },
       { name: 'second-card-action', el: secondCard?.querySelector('.zj-card-action-btn') ?? null },
       { name: 'second-card-more', el: secondCard?.querySelector('[data-action="open-more-menu"]') ?? null },
     ];

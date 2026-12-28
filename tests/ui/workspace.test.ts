@@ -73,7 +73,6 @@ import { encodePrefill } from '../../src/ui/prefill.ts';
 import {
   createScheduleNavBar,
   locateJobAndStep,
-  normalizePageForDevice,
 } from '../../src/ui/workspace/schedule-navigation.ts';
 
 class MockClassList {
@@ -693,7 +692,7 @@ describe('桌面卡与手机双候选交互（1.1、1.2、3.1）', () => {
 });
 
 describe('正式工作台接入真实 JobBoardStore（1.3–4.4）', () => {
-  it('建档重送复用 jobId，表单绑定打开时版本，刷新保留冲突提示，偏好分范围提交', async () => {
+  it('建档重送复用 jobId，表单绑定打开时版本，刷新保留冲突提示，固定布局不提交偏好', async () => {
     installDomGlobals();
     const mem = createMemoryDomainStore();
     const container = new MockElement('div') as unknown as HTMLElement;
@@ -765,23 +764,9 @@ describe('正式工作台接入真实 JobBoardStore（1.3–4.4）', () => {
     assert.equal(banner.hidden, false);
     assert.equal(banner.dataset.tone, 'conflict');
 
-    // 4) 偏好修改手机覆盖时只写 { mobile } 范围
     root.querySelector('[data-action="open-settings"]')!.click();
-    root.querySelector('[data-scope="mobile"]')!.click();
-    root.querySelector('.zj-module-row[data-module-id="jobs"] button')!.click();
-    await new Promise((r) => setTimeout(r, 20));
-    const patch = mem.prefPatches.at(-1) as Record<string, unknown>;
-    assert.deepEqual(Object.keys(patch), ['mobile']);
-
-    // 5) 隐藏「岗位进展」模块时无添加入口，重新显示后恢复于标题行右侧
-    const jobsToggle = root.querySelector<MockElement>('.zj-module-row[data-module-id="jobs"] input')!;
-    jobsToggle.checked = false;
-    jobsToggle.dispatch('change');
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(root.querySelector('[data-action="add-job"]'), null);
-    jobsToggle.checked = true;
-    jobsToggle.dispatch('change');
-    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(root.querySelector('[data-scope="mobile"]'), null);
+    assert.equal(mem.prefPatches.length, 0);
     assert.ok(root.querySelector('.zj-jobs-section .zj-section-heading [data-action="add-job"]'));
   });
 });
@@ -1165,42 +1150,14 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     assert.ok(dialogEl.textContent.includes('时间（可选）'));
     assert.equal(dialogEl.textContent.includes('具体时刻（留空则只保留日期）'), false);
 
-    assert.equal(normalizePageForDevice('calendar', 'desktop'), 'board');
-    assert.equal(normalizePageForDevice('calendar', 'desktop', false), 'calendar');
-    assert.equal(normalizePageForDevice('calendar', 'mobile'), 'calendar');
-
     const desktopNav = createScheduleNavBar({
-      device: 'desktop',
       activePage: 'board',
       onSelectPage() {},
     });
     const desktopTabs = (desktopNav.element as unknown as MockElement).querySelectorAll('[data-action="switch-view"]');
     assert.deepEqual(
       desktopTabs.map((b) => b.dataset.page),
-      ['board', 'timeline'],
-    );
-
-    const mediumDesktopNav = createScheduleNavBar({
-      device: 'desktop',
-      inlineCalendar: false,
-      activePage: 'calendar',
-      onSelectPage() {},
-    });
-    const mediumDesktopTabs = (mediumDesktopNav.element as unknown as MockElement).querySelectorAll('[data-action="switch-view"]');
-    assert.deepEqual(
-      mediumDesktopTabs.map((b) => b.dataset.page),
-      ['board', 'calendar', 'timeline'],
-    );
-
-    const mobileNav = createScheduleNavBar({
-      device: 'mobile',
-      activePage: 'calendar',
-      onSelectPage() {},
-    });
-    const mobileTabs = (mobileNav.element as unknown as MockElement).querySelectorAll('[data-action="switch-view"]');
-    assert.deepEqual(
-      mobileTabs.map((b) => b.dataset.page),
-      ['board', 'calendar', 'timeline'],
+      ['board', 'schedule'],
     );
 
     const baseline = createDesignBaselineJobs();
@@ -1221,12 +1178,16 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     assert.equal(root.querySelector('.zj-app-adapter-tag'), null);
     assert.equal(root.querySelector('.zj-app-topbar [data-action="add-job"]'), null);
     assert.ok(root.querySelector('.zj-jobs-section .zj-section-heading [data-action="add-job"]'));
+    assert.equal(root.querySelectorAll('[data-action="add-job"]').length, 1);
     assert.equal(app.getActivePage(), 'board');
-    app.setActivePage('calendar');
-    assert.equal(app.getActivePage(), 'calendar');
+    app.setActivePage('schedule');
+    assert.ok(root.querySelector('.zj-agenda-section'));
+    root.querySelector('[data-schedule-view="calendar"]')!.click();
+    assert.equal(app.getScheduleView(), 'calendar');
+    assert.equal(app.getActivePage(), 'schedule');
     assert.equal(root.querySelector('[data-action="add-job"]'), null);
-    app.setActivePage('timeline');
-    assert.equal(app.getActivePage(), 'timeline');
+    app.setActivePage('schedule', 'timeline');
+    assert.equal(app.getActivePage(), 'schedule');
     assert.equal(root.querySelector('[data-action="add-job"]'), null);
     app.destroy();
   });
@@ -1594,17 +1555,16 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
 
     // 视图导航与设置面板局部重绘保持焦点，隐藏文件输入 tabIndex = -1
     const nav = createScheduleNavBar({
-      device: 'mobile',
       activePage: 'board',
       onSelectPage() {},
     });
     const navEl = nav.element as unknown as MockElement;
-    const calTab = navEl.querySelector('[data-page="calendar"]')!;
+    const calTab = navEl.querySelector('[data-page="schedule"]')!;
     calTab.focus();
-    nav.update({ device: 'mobile', activePage: 'calendar', onSelectPage() {} });
+    nav.update({ activePage: 'schedule', onSelectPage() {} });
     assert.equal(
       (document as unknown as { activeElement: MockElement }).activeElement.dataset.page,
-      'calendar',
+      'schedule',
     );
 
     const backup = createBackupPanel({
@@ -1773,7 +1733,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     app.destroy();
   });
 
-  it('导入确认时若旧刷新尚未结束，等旧快照返回后重新读取导入的岗位和布局', async () => {
+  it('导入确认时若旧刷新尚未结束，等旧快照返回后重新读取导入的岗位且跳过布局偏好', async () => {
     installDomGlobals();
     const { store } = createMemoryDomainStore();
     let jobReads = 0;
@@ -1816,7 +1776,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
       await new Promise<void>(resolve => setImmediate(resolve));
       assert.deepEqual(app.getJobs().map(job => job.id), ['restored-job']);
       assert.equal(jobReads, 3);
-      assert.equal(preferenceReads, 3);
+      assert.equal(preferenceReads, 0);
       assert.equal(root.querySelector('.zj-feedback-banner')!.dataset.tone, 'saved');
     } finally {
       finishOldRead();
@@ -1842,7 +1802,8 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     const app = createJobBoardApp({ container, store: mem.store, forceDevice: 'desktop' });
     await new Promise((r) => setTimeout(r, 20));
     const root = container as unknown as MockElement;
-    assert.ok(root.textContent.includes('开始页模块当前已全部隐藏'), '左侧应显示隐藏模块提示');
+    assert.ok(root.querySelector('.zj-jobs-section'));
+    assert.equal(root.querySelector('[data-scope="mobile"]'), null);
     assert.ok(root.querySelector('.zj-workspace-calendar .zj-calendar-view'), '宽桌面全隐藏模块时右侧仍应保留月历');
     app.destroy();
 
@@ -1880,7 +1841,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     const nbEl = nonEmptyBackup.element as unknown as MockElement;
     assert.ok(nbEl.querySelector('.zj-backup-limit-hint')?.textContent.includes('已有 3 份岗位'));
 
-    // 部分读取失败：listJobs 成功但 getPreferences 失败时，不拼接 onRefreshAcknowledge 尾注
+    // 旧偏好不可用也不影响岗位读取
     const partialFailStore: JobBoardStore = {
       ...mem.store,
       async getPreferences() {
@@ -1895,9 +1856,8 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     await new Promise((r) => setTimeout(r, 20));
     const root2 = container2 as unknown as MockElement;
     const banner2 = root2.querySelector('.zj-feedback-banner')!;
-    assert.equal(banner2.dataset.tone, 'failed');
-    assert.ok(banner2.textContent.includes('偏好存储暂不可用'));
-    assert.equal(banner2.textContent.includes('已重读最新记录'), false);
+    assert.notEqual(banner2.dataset.tone, 'failed');
+    assert.ok(root2.querySelector('.zj-jobs-section'));
     app2.destroy();
 
     // 备份导入成功但紧随 refresh() 失败时，不覆盖失败横幅
@@ -1935,7 +1895,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     app3.destroy();
   });
 
-  it('窄桌面日历页不重复渲染页内返回头栏，手机端日历页仍保留 .zj-schedule-page-head', async () => {
+  it('窄桌面与手机月历均使用主导航返回岗位，不重复渲染返回头栏', async () => {
     installDomGlobals();
     const win = (globalThis as unknown as { window: Record<string, unknown> }).window;
     win.matchMedia = () => ({
@@ -1953,8 +1913,8 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     });
     await new Promise((r) => setTimeout(r, 20));
     const desktopRoot = desktopContainer as unknown as MockElement;
-    desktopApp.setActivePage('calendar');
-    assert.equal(desktopApp.getActivePage(), 'calendar');
+    desktopApp.setActivePage('schedule', 'calendar');
+    assert.equal(desktopApp.getActivePage(), 'schedule');
     assert.ok(desktopRoot.querySelector('.zj-schedule-page.is-calendar'));
     assert.equal(
       desktopRoot.querySelector('.zj-schedule-page-head'),
@@ -1971,12 +1931,10 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     });
     await new Promise((r) => setTimeout(r, 20));
     const mobileRoot = mobileContainer as unknown as MockElement;
-    mobileApp.setActivePage('calendar');
-    assert.equal(mobileApp.getActivePage(), 'calendar');
-    assert.ok(
-      mobileRoot.querySelector('.zj-schedule-page-head'),
-      '手机端日历页仍应保留 .zj-schedule-page-head',
-    );
+    mobileApp.setActivePage('schedule', 'calendar');
+    assert.equal(mobileApp.getActivePage(), 'schedule');
+    assert.equal(mobileRoot.querySelector('.zj-schedule-page-head'), null);
+    assert.ok(mobileRoot.querySelector('.zj-schedule-page.is-calendar'));
     mobileApp.destroy();
   });
 
@@ -2081,6 +2039,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     );
     const jobBId = app.getJobs()[0]!.id;
 
+    root.querySelector('[data-category="all"]')!.click();
     // 标记岗位 B 为「已挂」后，B 自动沉底至岗位 A 下方
     root.querySelector(`[data-job-id="${jobBId}"] [data-action="set-result-rejected"]`)!.click();
     await new Promise((r) => setTimeout(r, 20));
@@ -2093,7 +2052,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     app.destroy();
   });
 
-  it('粗粒度 5 类自动分类筛选、计数、空分类提示、焦点保持与日程跨分类跳转', async () => {
+  it('跟进中与 5 类自动分类筛选、计数、空分类提示、焦点保持与日程跨分类跳转', async () => {
     installDomGlobals();
     const mem = createMemoryDomainStore();
     await mem.store.submitJobCommand({
@@ -2171,6 +2130,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
       ];
       assert.equal(filterJobsByCategory(testList, 'interviewing').length, 1);
       assert.deepEqual(countJobsByCategory(testList), {
+        active: 3,
         all: 3,
         applying: 1,
         interviewing: 1,
@@ -2194,9 +2154,11 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     const chips = categoryBar.querySelectorAll('.zj-category-chip');
     assert.deepEqual(
       chips.map((c) => c.textContent),
-      ['全部5', '投递中1', '面试中2', 'Offer1', '已结束1'],
+      ['跟进中4', '全部5', '投递中1', '面试中2', 'Offer1', '已结束1'],
     );
 
+    assert.equal(chips[0]!.getAttribute('aria-pressed'), 'true');
+    assert.equal(root.querySelectorAll('.zj-desktop-card').length, 4);
     const interviewingChip = categoryBar.querySelector('[data-category="interviewing"]')!;
     interviewingChip.focus();
     interviewingChip.click();
@@ -2221,6 +2183,10 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     );
     assert.equal(root.querySelectorAll('.zj-desktop-card').length, 5);
     assert.equal(root.querySelector('[data-job-id="cat-offer"]')?.dataset.located, 'true');
+
+    root.querySelector('[data-action="restore-filter"]')!.click();
+    assert.equal(root.querySelector('[data-category="interviewing"]')!.getAttribute('aria-pressed'), 'true');
+    assert.equal(root.querySelectorAll('.zj-desktop-card').length, 2);
 
     // 空分类提示与「查看全部」按钮
     const memEmptyOffer = createMemoryDomainStore();
@@ -2427,7 +2393,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
       const toggleBtn = root.querySelector('[data-action="toggle-group-by-company"]')!;
       assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
       assert.equal(root.querySelectorAll('.zj-company-group').length, 0);
-      assert.equal(root.querySelectorAll('.zj-desktop-card').length, 6);
+      assert.equal(root.querySelectorAll('.zj-desktop-card').length, 4);
 
       // 2. 点击开启后持久化并保留焦点，多岗位公司默认折叠
       toggleBtn.focus();
@@ -2459,6 +2425,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
         'true',
       );
 
+      root2.querySelector('[data-category="all"]')!.click();
       const listChildren = root2.querySelector('.zj-desktop-list')!.children;
       assert.deepEqual(
         listChildren.map((el) =>

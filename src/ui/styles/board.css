@@ -2423,6 +2423,7 @@ body:has(.zj-app-shell) {
     padding: 6px 12px;
     border-radius: var(--zj-radius-control-mobile);
   }
+  .zj-restore-filter,
   .zj-category-empty .zj-btn {
     min-height: var(--zj-touch-target);
   }

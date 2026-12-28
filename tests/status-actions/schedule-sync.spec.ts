@@ -2,7 +2,7 @@
  * view-job-schedule 跨适配器正式集成验收（IndexedDB 腿 + Sites/D1 腿，真实 Edge 浏览器）：
  *
  * 覆盖：
- * - 宽桌面（1440px）岗位列表 + 月历并排，全宽跨岗位时间线页，手机（390px）三页切换与返回滚动位置；
+ * - 宽桌面（1440px）岗位列表 + 月历并排，全宽跨岗位时间线页，手机（390px）两页切换与返回滚动位置；
  * - 同日多岗溢出、只含日期精度与待定排除、同岗同日分层、今天标记与横向滑动（岗位名随轴固定）；
  * - 改期即时移动、标记已面（从日历移出/时间线留痕）、撤回末步消失、结束申请/恢复跟进同步；
  * - 并发冲突后点击刷新重读，月历与时间线同步到服务端/对端最新日程状态。
@@ -234,7 +234,8 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
       );
 
       // 切至桌面「时间线」整行页：已面的一面仍在时间线留痕（is-settled），且今天列有标记
-      await page.locator('.zj-view-nav [data-action="switch-view"][data-page="timeline"]').click();
+      await page.locator('[data-page="schedule"]').click();
+      await page.locator('[data-schedule-view="timeline"]').click();
       const timelineView = page.locator('.zj-schedule-timeline-view');
       await timelineView.waitFor({ timeout: WAIT });
       assert.ok(
@@ -255,7 +256,8 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
       await waitSaved(page);
 
       // 验证时间线里青禾只剩一面、笔试已撤回
-      await page.locator('.zj-view-nav [data-action="switch-view"][data-page="timeline"]').click();
+      await page.locator('[data-page="schedule"]').click();
+      await page.locator('[data-schedule-view="timeline"]').click();
       assert.equal(
         await timelineView.locator('.zj-st-row', { hasText: '青禾科技' }).locator('.zj-st-node', { hasText: '笔试' }).count(),
         0,
@@ -263,6 +265,7 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
 
       // 返回岗位：经卡面快捷「已挂」结束「云起实验室」申请后从日历移出、恢复跟进后回到日历
       await page.locator('.zj-view-nav [data-action="switch-view"][data-page="board"]').click();
+      await page.locator('[data-category="all"]').click();
       await cardB.locator('[data-action="set-result-rejected"]').click();
       await waitSaved(page);
 
@@ -343,7 +346,8 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
         `${label} 冲突重读后月历应同步为 day3 16:00`,
       );
 
-      await tabB.locator('.zj-view-nav [data-action="switch-view"][data-page="timeline"]').click();
+      await tabB.locator('[data-page="schedule"]').click();
+      await tabB.locator('[data-schedule-view="timeline"]').click();
       const tlBText = await tabB.locator('.zj-schedule-timeline-view .zj-st-row', { hasText: '并发科技' }).textContent();
       assert.ok(tlBText?.includes('16:00'), `${label} 冲突重读后时间线应同步为 16:00`);
 
@@ -354,7 +358,7 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
     }
   }
 
-  // 3. 手机端（390px）：三页切换、返回岗位恢复滚动位置、时间线轴内横滑无整页横向溢出
+  // 3. 手机端（390px）：两页切换、返回岗位恢复滚动位置、时间线轴内横滑无整页横向溢出
   {
     const { context, page, errors } = await board.newPage({ width: 390, height: 844 });
     try {
@@ -375,15 +379,16 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
       assert.ok(beforeScrollY > 100, `${label} 手机列表应可向下滚动`);
 
       const navTabs = page.locator('.zj-view-nav [data-action="switch-view"]');
-      assert.equal(await navTabs.count(), 3, `${label} 手机应提供三页导航`);
-      await page.locator('.zj-view-nav [data-page="calendar"]').click();
+      assert.equal(await navTabs.count(), 2, `${label} 手机应提供两页导航`);
+      await page.locator('[data-page="schedule"]').click();
+      await page.locator('[data-schedule-view="calendar"]').click();
       await page.locator('.zj-calendar-view').waitFor({ timeout: WAIT });
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
         true,
       );
 
-      await page.locator('[data-action="back-to-board"]').click();
+      await page.locator('[data-page="board"]').click();
       await page.waitForTimeout(100);
       const restoredScrollY = await page.evaluate(() => window.scrollY);
       assert.ok(
@@ -392,7 +397,8 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
       );
 
       // 进入「时间线」检查页面无横向溢出，轴内部可横滑
-      await page.locator('.zj-view-nav [data-page="timeline"]').click();
+      await page.locator('[data-page="schedule"]').click();
+      await page.locator('[data-schedule-view="timeline"]').click();
       await page.locator('.zj-schedule-timeline-view').waitFor({ timeout: WAIT });
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
@@ -436,9 +442,10 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
       const tabs1024 = await page
         .locator('.zj-view-nav [data-action="switch-view"]')
         .evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.page));
-      assert.deepEqual(tabs1024, ['board', 'calendar', 'timeline'], `${label} 1024px 应展示三页导航`);
+      assert.deepEqual(tabs1024, ['board', 'schedule'], `${label} 1024px 应展示两页导航`);
 
-      await page.locator('.zj-view-nav [data-page="calendar"]').click();
+      await page.locator('[data-page="schedule"]').click();
+      await page.locator('[data-schedule-view="calendar"]').click();
       await page.locator('.zj-calendar-view').waitFor({ timeout: WAIT });
       const cal1024 = page.locator('.zj-calendar-view');
       const day1Month = day1.slice(0, 7);
@@ -452,22 +459,25 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
         `${label} 1024px 独立日历页应可查看并选定中宽科技日程`,
       );
 
-      // 1024px（位于独立日历页）-> 动态切到 1440px（>=1200px）：自动回到带右栏并排日历的桌面看板
+      // 1024px（位于独立日历页）-> 动态切到 1440px（>=1200px）：保留日程，返回后显示右栏月历
       await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator('.zj-schedule-page.is-calendar').waitFor({ timeout: WAIT });
+      await page.locator('[data-page="board"]').click();
       await page.locator('.zj-workspace-calendar .zj-calendar-view').waitFor({ timeout: WAIT });
       assert.equal(await shell.getAttribute('data-device'), 'desktop');
       const tabs1440 = await page
         .locator('.zj-view-nav [data-action="switch-view"]')
         .evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.page));
-      assert.deepEqual(tabs1440, ['board', 'timeline'], `${label} >=1200px 应恢复两页导航并右栏并排日历`);
+      assert.deepEqual(tabs1440, ['board', 'schedule'], `${label} >=1200px 应恢复两页导航并右栏并排日历`);
 
       // 1440px -> 动态缩回 1024px（<1200px 断点）：右栏消失，立即恢复独立日历入口且仍按桌面渲染
       await page.setViewportSize({ width: 1024, height: 800 });
-      await page.locator('.zj-view-nav [data-page="calendar"]').waitFor({ timeout: WAIT });
+      await page.locator('.zj-view-nav [data-page="schedule"]').waitFor({ timeout: WAIT });
       assert.equal(await page.locator('.zj-workspace-calendar').count(), 0);
       assert.equal(await shell.getAttribute('data-device'), 'desktop');
       assert.equal(await desktopCard(page, '中宽科技').count(), 1);
-      await page.locator('.zj-view-nav [data-page="calendar"]').click();
+      await page.locator('[data-page="schedule"]').click();
+      await page.locator('[data-schedule-view="calendar"]').click();
       await page.locator('.zj-calendar-view').waitFor({ timeout: WAIT });
 
       // 1024px（位于日历页）-> 动态缩到 390px（<768px 断点）：保持可看日历，设备切换为 mobile
@@ -479,8 +489,8 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
       await page.locator('.zj-calendar-view').waitFor({ timeout: WAIT });
       assert.equal(
         await page.locator('[data-action="back-to-board"]').count(),
-        1,
-        `${label} 手机端日历页应保留返回岗位看板头栏`,
+        0,
+        `${label} 手机端日历页不应重复显示返回头栏`,
       );
 
       // 390px -> 升回 1024px：设备恢复 desktop，日历仍可访问且不渲染重复返回头栏，经顶栏导航返回岗位仍为桌面卡
@@ -515,7 +525,7 @@ describe('view-job-schedule 跨适配器实时同步集成验收', () => {
       await idbBoard?.close();
     });
 
-    it('改期、已面、撤回、结束/恢复、冲突重读与手机三页往返全程一致', async () => {
+    it('改期、已面、撤回、结束/恢复、冲突重读与手机两页往返全程一致', async () => {
       await runScheduleSyncSuite(idbBoard, 'IndexedDB');
     });
   });
@@ -532,7 +542,7 @@ describe('view-job-schedule 跨适配器实时同步集成验收', () => {
       await sitesBoard?.resetD1();
     });
 
-    it('真实 Worker + D1 同步改期、已面、撤回、结束/恢复、冲突重读与手机三页往返', async () => {
+    it('真实 Worker + D1 同步改期、已面、撤回、结束/恢复、冲突重读与手机两页往返', async () => {
       await runScheduleSyncSuite(sitesBoard, 'Sites/D1');
     });
   });

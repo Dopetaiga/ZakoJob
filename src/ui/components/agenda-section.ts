@@ -3,7 +3,7 @@ import type { AgendaItem, BoardHandle, JobCardData } from '../types';
 
 export interface AgendaSectionOptions {
   jobs: readonly JobCardData[];
-  onSelectJob?: (jobId: string) => void;
+  onSelectJob?: (jobId: string, stepId: string) => void;
 }
 
 export function createAgendaSection(
@@ -40,7 +40,7 @@ export function createAgendaSection(
     if (titleEl instanceof HTMLButtonElement) {
       titleEl.type = 'button';
       titleEl.className = 'zj-agenda-title-btn';
-      titleEl.addEventListener('click', () => current.onSelectJob?.(item.jobId));
+      titleEl.addEventListener('click', () => current.onSelectJob?.(item.jobId, item.stepId));
     } else {
       titleEl.className = 'zj-agenda-title';
     }

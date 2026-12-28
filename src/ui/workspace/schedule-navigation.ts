@@ -2,29 +2,21 @@ import type { TimelineShellElement } from '../components/job-timeline.ts';
 import { getActiveFocusElement } from '../focus.ts';
 import { createIcon } from '../icons.ts';
 
-export type SchedulePageId = 'board' | 'calendar' | 'timeline';
+export type SchedulePageId = 'board' | 'schedule';
+export type ScheduleViewId = 'agenda' | 'calendar' | 'timeline';
 
 export interface ScheduleNavigationState {
   activePage: SchedulePageId;
+  scheduleView: ScheduleViewId;
   savedBoardScrollY: number;
 }
 
 export function createScheduleNavigationState(): ScheduleNavigationState {
   return {
     activePage: 'board',
+    scheduleView: 'agenda',
     savedBoardScrollY: 0,
   };
-}
-
-export function normalizePageForDevice(
-  page: SchedulePageId,
-  device: 'mobile' | 'desktop',
-  inlineCalendar: boolean = device === 'desktop',
-): SchedulePageId {
-  if (inlineCalendar && page === 'calendar') {
-    return 'board';
-  }
-  return page;
 }
 
 export function captureBoardScrollY(state: ScheduleNavigationState): void {
@@ -49,9 +41,6 @@ export function restoreBoardScrollY(state: ScheduleNavigationState): void {
 }
 
 export interface ScheduleNavBarOptions {
-  device: 'mobile' | 'desktop';
-  /** Whether calendar renders side-by-side next to the board (wide desktop >= 1200px). */
-  inlineCalendar?: boolean;
   activePage: SchedulePageId;
   onSelectPage: (page: SchedulePageId) => void;
 }
@@ -75,19 +64,10 @@ export function createScheduleNavBar(
         ? active.dataset.page ?? null
         : null;
     nav.innerHTML = '';
-    const hasInlineCalendar =
-      current.inlineCalendar ?? current.device === 'desktop';
-    const pages: ReadonlyArray<{ id: SchedulePageId; label: string }> =
-      hasInlineCalendar
-        ? [
-            { id: 'board', label: '岗位' },
-            { id: 'timeline', label: '时间线' },
-          ]
-        : [
-            { id: 'board', label: '岗位' },
-            { id: 'calendar', label: '日历' },
-            { id: 'timeline', label: '时间线' },
-          ];
+    const pages = [
+      { id: 'board', label: '岗位', icon: 'board' },
+      { id: 'schedule', label: '日程', icon: 'calendar' },
+    ] as const;
 
     for (const item of pages) {
       const active = current.activePage === item.id;
@@ -97,7 +77,7 @@ export function createScheduleNavBar(
       btn.dataset.action = 'switch-view';
       btn.dataset.page = item.id;
       btn.setAttribute('aria-current', active ? 'page' : 'false');
-      btn.append(createIcon(item.id), document.createTextNode(item.label));
+      btn.append(createIcon(item.icon), document.createTextNode(item.label));
       btn.addEventListener('click', () => {
         current.onSelectPage(item.id);
       });
@@ -124,19 +104,27 @@ export function createScheduleNavBar(
   };
 }
 
-export function createSchedulePageHeader(onBackToBoard: () => void): HTMLElement {
-  const head = document.createElement('div');
-  head.className = 'zj-schedule-page-head';
-
-  const backBtn = document.createElement('button');
-  backBtn.type = 'button';
-  backBtn.className = 'zj-text-btn zj-back-to-board-btn';
-  backBtn.dataset.action = 'back-to-board';
-  backBtn.append(createIcon('chevron-left'), document.createTextNode('返回岗位'));
-  backBtn.addEventListener('click', onBackToBoard);
-
-  head.append(backBtn);
-  return head;
+export function createScheduleViewSwitcher(
+  active: ScheduleViewId,
+  select: (view: ScheduleViewId) => void,
+): HTMLElement {
+  const group = document.createElement('div');
+  group.className = 'zj-schedule-switcher';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', '日程视图');
+  for (const [id, label] of [
+    ['agenda', '近期安排'], ['calendar', '月历'], ['timeline', '日期轴'],
+  ] as const) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.scheduleView = id;
+    button.dataset.focusKey = `schedule:${id}`;
+    button.setAttribute('aria-pressed', String(active === id));
+    button.textContent = label;
+    button.addEventListener('click', () => select(id));
+    group.append(button);
+  }
+  return group;
 }
 
 export interface LocateTimerRef {

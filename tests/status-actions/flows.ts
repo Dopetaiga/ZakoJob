@@ -412,10 +412,13 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
   await offerEditor.getByLabel('日期（可选）').fill('2026-12-05');
   await offerEditor.getByRole('button', { name: '保存修改' }).click();
   await card.getByText('答复截至 12月5日 周六').first().waitFor({ timeout: WAIT });
+  await page.locator('[data-page="schedule"]').click();
   await page
     .locator('.zj-agenda-section')
     .getByText('答复截至')
     .waitFor({ timeout: WAIT });
+  await page.locator('[data-page="board"]').click();
+  await page.locator('[data-category="all"]').click();
   // 已设期限后「答复期限」动作消失
   await expectNoStatusButtons(card, ['答复期限'], `${label} 已设期限`);
 

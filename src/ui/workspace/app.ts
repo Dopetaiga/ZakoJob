@@ -1,11 +1,8 @@
 import { newId } from '../../domain/index.ts';
 import {
-  defaultBoardPreferences,
-  type BoardPreferences,
   type CommandOutcome,
   type JobBoardStore,
   type JobCommand,
-  type PreferencesPatch,
 } from '../../data/contract.ts';
 import { createAgendaSection } from '../components/agenda-section.ts';
 import { createDesktopJobBoard } from '../components/desktop-job-card.ts';
@@ -17,7 +14,6 @@ import {
 import { createMobileJobBoard } from '../components/mobile-job-card.ts';
 import {
   createBackupPanel,
-  createLayoutPreferencesPanel,
   createSettingsDialog,
 } from '../components/settings-about.ts';
 import {
@@ -32,10 +28,9 @@ import {
   countJobsByCategory,
   filterJobsByCategory,
   formatStepInlineText,
-  getJobCategory,
+  matchesJobCategory,
   getJobDisplayName,
   normalizeCompanyGroupKey,
-  resolveEffectiveLayout,
 } from '../format.ts';
 import {
   captureCardFocus,
@@ -71,9 +66,9 @@ import {
   captureBoardScrollY,
   createScheduleNavBar,
   createScheduleNavigationState,
-  createSchedulePageHeader,
+  createScheduleViewSwitcher,
+  type ScheduleViewId,
   locateJobAndStep,
-  normalizePageForDevice,
   restoreBoardScrollY,
   type LocateTimerRef,
   type SchedulePageId,
@@ -92,16 +87,18 @@ export interface JobBoardAppOptions {
   forceDevice?: 'mobile' | 'desktop';
   /** Optional fixed "today" date for calendar & timeline (used in isolated demos/tests) */
   scheduleToday?: Date;
+  /** Demos keep local grouping separate from the personal board. */
+  groupPreferenceKey?: string;
 }
 
 export interface JobBoardAppHandle {
   refresh: () => Promise<void>;
   getJobs: () => readonly JobCardData[];
-  getPreferences: () => BoardPreferences;
   getMobileHistoryMode: () => MobileHistoryMode;
   setMobileHistoryMode: (mode: MobileHistoryMode) => void;
   getActivePage: () => SchedulePageId;
-  setActivePage: (page: SchedulePageId) => void;
+  getScheduleView: () => ScheduleViewId;
+  setActivePage: (page: SchedulePageId, view?: ScheduleViewId) => void;
   destroy: () => void;
 }
 
@@ -121,17 +118,17 @@ function getSafeLocalStorage(): Storage | null {
   }
 }
 
-function readGroupByCompanyPreference(): boolean {
+function readGroupByCompanyPreference(key: string): boolean {
   try {
-    return getSafeLocalStorage()?.getItem(GROUP_BY_COMPANY_STORAGE_KEY) === '1';
+    return getSafeLocalStorage()?.getItem(key) === '1';
   } catch {
     return false;
   }
 }
 
-function writeGroupByCompanyPreference(enabled: boolean): void {
+function writeGroupByCompanyPreference(key: string, enabled: boolean): void {
   try {
-    getSafeLocalStorage()?.setItem(GROUP_BY_COMPANY_STORAGE_KEY, enabled ? '1' : '0');
+    getSafeLocalStorage()?.setItem(key, enabled ? '1' : '0');
   } catch {
     // Ignore storage quota/security errors in restricted environments.
   }
@@ -157,7 +154,6 @@ export function createJobBoardApp(
   let initialPrefillHandled = false;
   let initialJobsReadSucceeded = false;
   let jobs: JobCardData[] = [];
-  let preferences: BoardPreferences = defaultBoardPreferences();
   let mobileHistoryMode: MobileHistoryMode =
     options.initialMobileHistoryMode ?? 'timeline';
   let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
@@ -170,8 +166,10 @@ export function createJobBoardApp(
   const navState = createScheduleNavigationState();
   const locateTimerRef: LocateTimerRef = { timer: null };
   let pendingLocateTarget: { jobId: string; stepId: string } | null = null;
-  let activeCategoryFilter: JobCategoryFilter = 'all';
-  let groupByCompany = readGroupByCompanyPreference();
+  let activeCategoryFilter: JobCategoryFilter = 'active';
+  let returnFilter: JobCategoryFilter | null = null;
+  const groupPreferenceKey = options.groupPreferenceKey ?? GROUP_BY_COMPANY_STORAGE_KEY;
+  let groupByCompany = readGroupByCompanyPreference(groupPreferenceKey);
   const expandedCompanyKeys = new Set<string>();
 
   const ensureCompanyGroupExpandedForJob = (
@@ -258,10 +256,7 @@ export function createJobBoardApp(
   const workspaceHost = document.createElement('div');
   workspaceHost.className = 'zj-app-workspace';
 
-  const initialDevice = getActiveDevice();
   const navBar = createScheduleNavBar({
-    device: initialDevice,
-    inlineCalendar: hasInlineCalendar(initialDevice),
     activePage: navState.activePage,
     onSelectPage: (page) => switchPage(page),
   });
@@ -283,10 +278,7 @@ export function createJobBoardApp(
         ? jobs.map((j) => (j.id === updatedCard.id ? updatedCard : j))
         : [updatedCard, ...jobs];
       if (!exists) {
-        if (
-          activeCategoryFilter !== 'all' &&
-          getJobCategory(updatedCard) !== activeCategoryFilter
-        ) {
+        if (!matchesJobCategory(updatedCard, activeCategoryFilter)) {
           activeCategoryFilter = 'all';
         }
         ensureCompanyGroupExpandedForJob(updatedCard);
@@ -536,9 +528,6 @@ export function createJobBoardApp(
   };
 
   const callbacks: JobBoardCallbacks = {
-    onRequestAddJob() {
-      jobFormDialog.openCreate(getActiveFocusElement() ?? findAddJobButton(), findAddJobButton);
-    },
     onRequestEditDetails(job) {
       const trigger =
         getActiveFocusElement() ??
@@ -657,52 +646,6 @@ export function createJobBoardApp(
     },
   };
 
-  const handleSavePreferencesPatch = async (
-    patch: PreferencesPatch,
-  ): Promise<boolean> => {
-    feedbackBanner.setState({ tone: 'saving', message: '正在保存布局偏好…' });
-    try {
-      const outcome = await store.savePreferences(patch);
-      if (outcome.status === 'confirmed') {
-        preferences = outcome.preferences;
-        feedbackBanner.setState({
-          tone: 'saved',
-          message: formatCommandSaveSuccess(store.mode, '开始页布局已更新'),
-        });
-        renderModules();
-        return true;
-      }
-      if (outcome.status === 'unconfirmed') {
-        feedbackBanner.setState({
-          tone: 'unknown',
-          message: '未确认是否保存，请刷新查看',
-          allowRefresh: true,
-          sticky: true,
-        });
-      } else if (outcome.status === 'rejected') {
-        feedbackBanner.setState({
-          tone: 'failed',
-          message: outcome.failure.message,
-          sticky: true,
-        });
-      } else {
-        feedbackBanner.setState({
-          tone: 'failed',
-          message: outcome.message,
-          sticky: true,
-        });
-      }
-      return false;
-    } catch (err) {
-      feedbackBanner.setState({
-        tone: 'failed',
-        message: err instanceof Error ? err.message : '保存布局偏好失败。',
-        sticky: true,
-      });
-      return false;
-    }
-  };
-
   const handleExportBackup = async (): Promise<{
     ok: boolean;
     message: string;
@@ -720,7 +663,7 @@ export function createJobBoardApp(
       downloadJsonFile(`zakoujob-backup-${stamp}.json`, json);
       return {
         ok: true,
-        message: `已导出 ${outcome.backup.applications.length} 份岗位与开始页布局。`,
+        message: `已导出 ${outcome.backup.applications.length} 份岗位。`,
       };
     } catch (err) {
       return {
@@ -777,12 +720,6 @@ export function createJobBoardApp(
     }
   };
 
-  const layoutPrefsPanel = createLayoutPreferencesPanel({
-    preferences,
-    activeDevice: getActiveDevice(),
-    onSavePreferencesPatch: handleSavePreferencesPatch,
-  });
-
   const backupPanel = createBackupPanel({
     jobCount: jobs.length,
     onExport: handleExportBackup,
@@ -790,7 +727,7 @@ export function createJobBoardApp(
   });
 
   const settingsDialog = createSettingsDialog({
-    sections: [layoutPrefsPanel.element, backupPanel.element],
+    sections: [backupPanel.element],
     installGuide: {
       canPromptInstall: () => deferredInstallPrompt !== null,
       async onPromptInstall() {
@@ -803,16 +740,15 @@ export function createJobBoardApp(
     aboutOpenByDefault: false,
   });
 
-  const switchPage = (nextPage: SchedulePageId): void => {
-    const device = getActiveDevice();
-    const target = normalizePageForDevice(
-      nextPage,
-      device,
-      hasInlineCalendar(device),
-    );
+  const switchPage = (target: SchedulePageId): void => {
     if (navState.activePage === target) return;
     if (navState.activePage === 'board') {
-      captureBoardScrollY(navState);
+      if (returnFilter) {
+        activeCategoryFilter = returnFilter;
+        returnFilter = null;
+      } else {
+        captureBoardScrollY(navState);
+      }
     }
     navState.activePage = target;
     renderModules();
@@ -824,45 +760,20 @@ export function createJobBoardApp(
     }
   };
 
-  const selectAgendaJob = (jobId: string): void => {
-    const targetJob = jobs.find((j) => j.id === jobId);
-    const filteredOut =
-      activeCategoryFilter !== 'all' &&
-      (!targetJob || getJobCategory(targetJob) !== activeCategoryFilter);
-    const expandedGroup = ensureCompanyGroupExpandedForJob(targetJob);
-    if (filteredOut || expandedGroup) {
-      if (filteredOut) {
-        activeCategoryFilter = 'all';
-      }
-      renderModules();
-    }
-    const card = modulesContainer.querySelector<HTMLElement>(
-      `[data-job-id="${CSS.escape(jobId)}"]`,
-    );
-    card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  };
-
   const handleScheduleSelect = (jobId: string, stepId: string): void => {
     const device = getActiveDevice();
-    const targetJob = jobs.find((j) => j.id === jobId);
-    const filteredOut =
-      activeCategoryFilter !== 'all' &&
-      (!targetJob || getJobCategory(targetJob) !== activeCategoryFilter);
-    const expandedGroup = ensureCompanyGroupExpandedForJob(targetJob);
-    const needsSwitch = navState.activePage !== 'board';
-    if (needsSwitch || filteredOut || expandedGroup) {
-      if (filteredOut) {
-        activeCategoryFilter = 'all';
-      }
-      pendingLocateTarget = { jobId, stepId };
-      navState.activePage = normalizePageForDevice(
-        'board',
-        device,
-        hasInlineCalendar(device),
-      );
-      renderModules();
-      pendingLocateTarget = null;
+    const targetJob = jobs.find((job) => job.id === jobId);
+    if (!targetJob) return;
+    if (!matchesJobCategory(targetJob, activeCategoryFilter)) {
+      if (navState.activePage === 'board') captureBoardScrollY(navState);
+      returnFilter = activeCategoryFilter;
+      activeCategoryFilter = 'all';
     }
+    ensureCompanyGroupExpandedForJob(targetJob);
+    pendingLocateTarget = { jobId, stepId };
+    navState.activePage = 'board';
+    renderModules();
+    pendingLocateTarget = null;
 
     const focusNow = () => {
       if (device === 'mobile' && mobileHistoryMode === 'swipe') {
@@ -884,7 +795,7 @@ export function createJobBoardApp(
 
   const agendaSection = createAgendaSection({
     jobs,
-    onSelectJob: selectAgendaJob,
+    onSelectJob: handleScheduleSelect,
   });
 
   const desktopBoard = createDesktopJobBoard({ jobs, callbacks });
@@ -895,206 +806,176 @@ export function createJobBoardApp(
     callbacks,
   });
 
-  const renderBoardModules = (activeDevice: 'mobile' | 'desktop'): boolean => {
+  const renderBoardModules = (activeDevice: 'mobile' | 'desktop'): void => {
     modulesContainer.innerHTML = '';
     boardAddJobBtn = null;
 
-    const { layout } = resolveEffectiveLayout(preferences, activeDevice);
-    const visibleModules = layout.modules
-      .filter((m) => m.visible)
-      .map((m) => m.id);
+    const jobsSection = document.createElement('section');
+    jobsSection.className = 'zj-jobs-section';
+    jobsSection.setAttribute('aria-label', '岗位进展');
 
-    if (visibleModules.length === 0) {
-      const hiddenNotice = document.createElement('div');
-      hiddenNotice.className = 'zj-empty-board';
+    const head = document.createElement('div');
+    head.className = 'zj-section-heading';
+    const titleGroup = document.createElement('div');
+    titleGroup.className = 'zj-section-title-group';
+    const h1 = document.createElement('h1');
+    h1.className = 'zj-section-main-title';
+    h1.textContent = '岗位进展';
+    const count = document.createElement('span');
+    count.className = 'zj-section-count';
+    count.textContent = `${jobs.length} 份申请`;
+    titleGroup.append(h1, count);
+
+    const sectionAddBtn = document.createElement('button');
+    sectionAddBtn.type = 'button';
+    sectionAddBtn.className = 'zj-btn zj-btn-primary zj-section-add-btn';
+    sectionAddBtn.dataset.action = 'add-job';
+    sectionAddBtn.append(createIcon('plus'), document.createTextNode('添加岗位'));
+    sectionAddBtn.addEventListener('click', () =>
+      jobFormDialog.openCreate(sectionAddBtn, findAddJobButton),
+    );
+    boardAddJobBtn = sectionAddBtn;
+
+    head.append(titleGroup, sectionAddBtn);
+
+    jobsSection.append(head);
+
+    if (jobs.length > 0) {
+      const boardControls = document.createElement('div');
+      boardControls.className = 'zj-board-controls';
+
+      const categoryBar = document.createElement('div');
+      categoryBar.className = 'zj-category-bar';
+      categoryBar.setAttribute('role', 'group');
+      categoryBar.setAttribute('aria-label', '按状态筛选岗位');
+      const counts = countJobsByCategory(jobs);
+
+      for (const option of JOB_CATEGORY_OPTIONS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isActive = activeCategoryFilter === option.id;
+        btn.className = `zj-category-chip${isActive ? ' is-active' : ''}`;
+        btn.dataset.action = 'filter-category';
+        btn.dataset.category = option.id;
+        btn.dataset.focusKey = `category:${option.id}`;
+        btn.setAttribute('aria-pressed', String(isActive));
+
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'zj-category-label';
+        labelSpan.textContent = option.label;
+
+        const countSpan = document.createElement('span');
+        countSpan.className = 'zj-category-count';
+        countSpan.textContent = String(counts[option.id]);
+
+        btn.append(labelSpan, countSpan);
+        btn.addEventListener('click', () => {
+          if (activeCategoryFilter === option.id && !returnFilter) return;
+          returnFilter = null;
+          activeCategoryFilter = option.id;
+          renderModules();
+        });
+        categoryBar.append(btn);
+      }
+
+      const groupToggleBtn = document.createElement('button');
+      groupToggleBtn.type = 'button';
+      groupToggleBtn.className = `zj-group-toggle-btn${groupByCompany ? ' is-active' : ''}`;
+      groupToggleBtn.dataset.action = 'toggle-group-by-company';
+      groupToggleBtn.dataset.focusKey = 'toggle-group-by-company';
+      groupToggleBtn.setAttribute('aria-pressed', String(groupByCompany));
+      groupToggleBtn.textContent = '按公司分组';
+      groupToggleBtn.addEventListener('click', () => {
+        groupByCompany = !groupByCompany;
+        writeGroupByCompanyPreference(groupPreferenceKey, groupByCompany);
+        renderModules();
+      });
+
+      boardControls.append(categoryBar, groupToggleBtn);
+      if (returnFilter) {
+        const previous = returnFilter;
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.className = 'zj-btn zj-restore-filter';
+        back.dataset.action = 'restore-filter';
+        back.textContent = `返回「${JOB_CATEGORY_OPTIONS.find(option => option.id === previous)?.label}」`;
+        back.addEventListener('click', () => {
+          activeCategoryFilter = previous;
+          returnFilter = null;
+          renderModules();
+          modulesContainer.querySelector<HTMLElement>(`[data-category="${previous}"]`)?.focus({ preventScroll: true });
+          restoreBoardScrollY(navState);
+        });
+        boardControls.append(back);
+      }
+      jobsSection.append(boardControls);
+    }
+
+    const filteredJobs = filterJobsByCategory(jobs, activeCategoryFilter);
+    const onToggleCompanyGroup = (companyKey: string): void => {
+      if (expandedCompanyKeys.has(companyKey)) {
+        expandedCompanyKeys.delete(companyKey);
+      } else {
+        expandedCompanyKeys.add(companyKey);
+      }
+      renderModules();
+    };
+
+    if (jobs.length > 0 && filteredJobs.length === 0) {
+      const emptyCategory = document.createElement('div');
+      emptyCategory.className = 'zj-empty-board zj-category-empty';
       const p = document.createElement('p');
       p.className = 'zj-empty-board-desc';
-      p.textContent = '开始页模块当前已全部隐藏，可在设置中重新启用。';
-      const openSettingsBtn = document.createElement('button');
-      openSettingsBtn.type = 'button';
-      openSettingsBtn.className = 'zj-btn zj-btn-primary';
-      openSettingsBtn.textContent = '打开设置调整布局';
-      openSettingsBtn.addEventListener('click', () =>
-        settingsDialog.open(openSettingsBtn),
-      );
-      hiddenNotice.append(p, openSettingsBtn);
-      modulesContainer.append(hiddenNotice);
-      return false;
+      p.textContent = '当前分类暂无岗位';
+      const showAllBtn = document.createElement('button');
+      showAllBtn.type = 'button';
+      showAllBtn.className = 'zj-btn';
+      showAllBtn.dataset.action = 'reset-category-filter';
+      showAllBtn.dataset.focusKey = 'reset-category';
+      showAllBtn.textContent = '查看全部';
+      showAllBtn.addEventListener('click', () => {
+        activeCategoryFilter = 'all';
+        renderModules();
+      });
+      emptyCategory.append(p, showAllBtn);
+      jobsSection.append(emptyCategory);
+    } else if (activeDevice === 'mobile') {
+      mobileBoard.update({
+        mode: mobileHistoryMode,
+        menuContainer: 'sheet',
+        jobs: filteredJobs,
+        callbacks,
+        locateTarget: pendingLocateTarget,
+        groupByCompany,
+        expandedCompanyKeys,
+        onToggleCompanyGroup,
+      });
+      jobsSection.append(mobileBoard.element);
+    } else {
+      desktopBoard.update({
+        jobs: filteredJobs,
+        callbacks,
+        locateTarget: pendingLocateTarget,
+        groupByCompany,
+        expandedCompanyKeys,
+        onToggleCompanyGroup,
+      });
+      jobsSection.append(desktopBoard.element);
     }
 
-    for (const moduleId of visibleModules) {
-      if (moduleId === 'schedule') {
-        agendaSection.update({
-          jobs,
-          onSelectJob: selectAgendaJob,
-        });
-        modulesContainer.append(agendaSection.element);
-      } else if (moduleId === 'jobs') {
-        const jobsSection = document.createElement('section');
-        jobsSection.className = 'zj-jobs-section';
-        jobsSection.setAttribute('aria-label', '岗位进展');
-
-        const head = document.createElement('div');
-        head.className = 'zj-section-heading';
-        const titleGroup = document.createElement('div');
-        titleGroup.className = 'zj-section-title-group';
-        const h1 = document.createElement('h1');
-        h1.className = 'zj-section-main-title';
-        h1.textContent = '岗位进展';
-        const count = document.createElement('span');
-        count.className = 'zj-section-count';
-        count.textContent = `${jobs.length} 份申请`;
-        titleGroup.append(h1, count);
-
-        const sectionAddBtn = document.createElement('button');
-        sectionAddBtn.type = 'button';
-        sectionAddBtn.className = 'zj-btn zj-btn-primary zj-section-add-btn';
-        sectionAddBtn.dataset.action = 'add-job';
-        sectionAddBtn.append(createIcon('plus'), document.createTextNode('添加岗位'));
-        sectionAddBtn.addEventListener('click', () =>
-          jobFormDialog.openCreate(sectionAddBtn, findAddJobButton),
-        );
-        boardAddJobBtn = sectionAddBtn;
-
-        head.append(titleGroup, sectionAddBtn);
-
-        jobsSection.append(head);
-
-        if (jobs.length > 0) {
-          const boardControls = document.createElement('div');
-          boardControls.className = 'zj-board-controls';
-
-          const categoryBar = document.createElement('div');
-          categoryBar.className = 'zj-category-bar';
-          categoryBar.setAttribute('role', 'group');
-          categoryBar.setAttribute('aria-label', '按状态筛选岗位');
-          const counts = countJobsByCategory(jobs);
-
-          for (const option of JOB_CATEGORY_OPTIONS) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            const isActive = activeCategoryFilter === option.id;
-            btn.className = `zj-category-chip${isActive ? ' is-active' : ''}`;
-            btn.dataset.action = 'filter-category';
-            btn.dataset.category = option.id;
-            btn.dataset.focusKey = `category:${option.id}`;
-            btn.setAttribute('aria-pressed', String(isActive));
-
-            const labelSpan = document.createElement('span');
-            labelSpan.className = 'zj-category-label';
-            labelSpan.textContent = option.label;
-
-            const countSpan = document.createElement('span');
-            countSpan.className = 'zj-category-count';
-            countSpan.textContent = String(counts[option.id]);
-
-            btn.append(labelSpan, countSpan);
-            btn.addEventListener('click', () => {
-              if (activeCategoryFilter === option.id) return;
-              activeCategoryFilter = option.id;
-              renderModules();
-            });
-            categoryBar.append(btn);
-          }
-
-          const groupToggleBtn = document.createElement('button');
-          groupToggleBtn.type = 'button';
-          groupToggleBtn.className = `zj-group-toggle-btn${groupByCompany ? ' is-active' : ''}`;
-          groupToggleBtn.dataset.action = 'toggle-group-by-company';
-          groupToggleBtn.dataset.focusKey = 'toggle-group-by-company';
-          groupToggleBtn.setAttribute('aria-pressed', String(groupByCompany));
-          groupToggleBtn.textContent = '按公司分组';
-          groupToggleBtn.addEventListener('click', () => {
-            groupByCompany = !groupByCompany;
-            writeGroupByCompanyPreference(groupByCompany);
-            renderModules();
-          });
-
-          boardControls.append(categoryBar, groupToggleBtn);
-          jobsSection.append(boardControls);
-        }
-
-        const filteredJobs = filterJobsByCategory(jobs, activeCategoryFilter);
-        const onToggleCompanyGroup = (companyKey: string): void => {
-          if (expandedCompanyKeys.has(companyKey)) {
-            expandedCompanyKeys.delete(companyKey);
-          } else {
-            expandedCompanyKeys.add(companyKey);
-          }
-          renderModules();
-        };
-
-        if (jobs.length > 0 && filteredJobs.length === 0) {
-          const emptyCategory = document.createElement('div');
-          emptyCategory.className = 'zj-empty-board zj-category-empty';
-          const p = document.createElement('p');
-          p.className = 'zj-empty-board-desc';
-          p.textContent = '当前分类暂无岗位';
-          const showAllBtn = document.createElement('button');
-          showAllBtn.type = 'button';
-          showAllBtn.className = 'zj-btn';
-          showAllBtn.dataset.action = 'reset-category-filter';
-          showAllBtn.dataset.focusKey = 'reset-category';
-          showAllBtn.textContent = '查看全部';
-          showAllBtn.addEventListener('click', () => {
-            activeCategoryFilter = 'all';
-            renderModules();
-          });
-          emptyCategory.append(p, showAllBtn);
-          jobsSection.append(emptyCategory);
-        } else if (activeDevice === 'mobile') {
-          mobileBoard.update({
-            mode: mobileHistoryMode,
-            menuContainer: 'sheet',
-            jobs: filteredJobs,
-            callbacks,
-            locateTarget: pendingLocateTarget,
-            groupByCompany,
-            expandedCompanyKeys,
-            onToggleCompanyGroup,
-          });
-          jobsSection.append(mobileBoard.element);
-        } else {
-          desktopBoard.update({
-            jobs: filteredJobs,
-            callbacks,
-            locateTarget: pendingLocateTarget,
-            groupByCompany,
-            expandedCompanyKeys,
-            onToggleCompanyGroup,
-          });
-          jobsSection.append(desktopBoard.element);
-        }
-
-        modulesContainer.append(jobsSection);
-      }
-    }
-    return true;
+    modulesContainer.append(jobsSection);
   };
 
   const renderModules = (): void => {
     const activeDevice = getActiveDevice();
     const inlineCalendar = hasInlineCalendar(activeDevice);
-    navState.activePage = normalizePageForDevice(
-      navState.activePage,
-      activeDevice,
-      inlineCalendar,
-    );
     shell.dataset.device = activeDevice;
     shell.dataset.view = navState.activePage;
     shell.dataset.inlineCalendar = inlineCalendar ? 'true' : 'false';
 
     navBar.update({
-      device: activeDevice,
-      inlineCalendar,
       activePage: navState.activePage,
       onSelectPage: (page) => switchPage(page),
-    });
-
-    layoutPrefsPanel.update({
-      preferences,
-      activeDevice,
-      onSavePreferencesPatch: handleSavePreferencesPatch,
     });
 
     backupPanel.update({
@@ -1104,7 +985,7 @@ export function createJobBoardApp(
     });
 
     const cardFocus = captureCardFocus(modulesContainer);
-    const focusKey = captureFocusKey(modulesContainer);
+    const focusKey = captureFocusKey(workspaceHost);
     workspaceHost.innerHTML = '';
 
     if (loading) {
@@ -1115,33 +996,29 @@ export function createJobBoardApp(
       return;
     }
 
-    if (navState.activePage === 'timeline') {
+    if (navState.activePage === 'schedule') {
+      const view = navState.scheduleView;
       const page = document.createElement('section');
-      page.className = 'zj-schedule-page is-timeline';
-      page.setAttribute('aria-label', '跨岗位时间线');
-      if (activeDevice === 'mobile') {
-        page.append(createSchedulePageHeader(() => switchPage('board')));
-      }
+      page.className = `zj-schedule-page is-${view}`;
+      page.setAttribute('aria-label', '日程');
+      page.append(createScheduleViewSwitcher(view, (next) => {
+        if (next === view) return;
+        navState.scheduleView = next;
+        renderModules();
+      }));
       const body = document.createElement('div');
       body.className = 'zj-schedule-page-body';
-      body.append(createScheduleTimelineView(jobs, scheduleState, handleScheduleSelect));
-      page.append(body);
-      workspaceHost.append(page);
-      return;
-    }
-
-    if (!inlineCalendar && navState.activePage === 'calendar') {
-      const page = document.createElement('section');
-      page.className = 'zj-schedule-page is-calendar';
-      page.setAttribute('aria-label', '岗位月历');
-      if (activeDevice === 'mobile') {
-        page.append(createSchedulePageHeader(() => switchPage('board')));
+      if (view === 'agenda') {
+        agendaSection.update({ jobs, onSelectJob: handleScheduleSelect });
+        body.append(agendaSection.element);
+      } else if (view === 'calendar') {
+        body.append(createCalendarView(jobs, scheduleState, handleScheduleSelect));
+      } else {
+        body.append(createScheduleTimelineView(jobs, scheduleState, handleScheduleSelect));
       }
-      const body = document.createElement('div');
-      body.className = 'zj-schedule-page-body';
-      body.append(createCalendarView(jobs, scheduleState, handleScheduleSelect));
       page.append(body);
       workspaceHost.append(page);
+      restoreFocusKey(page, focusKey);
       return;
     }
 
@@ -1163,6 +1040,14 @@ export function createJobBoardApp(
     } else {
       workspaceHost.append(modulesContainer);
     }
+    if (activeDevice === 'mobile') {
+      const chip = modulesContainer.querySelector<HTMLElement>('.zj-category-chip.is-active');
+      const bar = chip?.parentElement;
+      if (chip && bar && bar.scrollWidth > bar.clientWidth) {
+        const offset = chip.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+        bar.scrollLeft = Math.max(0, offset + (chip.offsetWidth - bar.clientWidth) / 2);
+      }
+    }
     restoreCardFocus(modulesContainer, cardFocus);
     restoreFocusKey(
       modulesContainer,
@@ -1174,26 +1059,12 @@ export function createJobBoardApp(
   const readBoard = async (): Promise<boolean> => {
     refreshBtn.disabled = true;
     feedbackBanner.setRefreshing(true);
-    let allReadsOk = false;
     try {
-      const [jobsRes, prefsRes] = await Promise.all([
-        store.listJobs(),
-        store.getPreferences(),
-      ]);
+      const jobsRes = await store.listJobs();
       initialJobsReadSucceeded ||= jobsRes.ok;
       loading = false;
 
-      if (!jobsRes.ok && !prefsRes.ok) {
-        feedbackBanner.setState({
-          tone: 'failed',
-          message: `${formatReadFailureMessage(jobsRes.failure)}；布局偏好读取失败：${formatReadFailureMessage(prefsRes.failure)}`,
-          allowRefresh: true,
-          sticky: true,
-        });
-      } else if (!jobsRes.ok) {
-        if (prefsRes.ok) {
-          preferences = prefsRes.value;
-        }
+      if (!jobsRes.ok) {
         feedbackBanner.setState({
           tone: 'failed',
           message: formatReadFailureMessage(jobsRes.failure),
@@ -1202,21 +1073,9 @@ export function createJobBoardApp(
         });
       } else {
         jobs = jobsRes.value.map(domainJobToCardData).reverse();
-        if (prefsRes.ok) {
-          preferences = prefsRes.value;
-          allReadsOk = true;
-          // Preserve unresolved failed/unknown/conflict alert across active refresh!
-          feedbackBanner.onRefreshAcknowledge('（已重读最新记录，请核对当前状态）');
-        } else {
-          feedbackBanner.setState({
-            tone: 'failed',
-            message: `布局偏好读取失败：${formatReadFailureMessage(prefsRes.failure)}`,
-            allowRefresh: true,
-            sticky: true,
-          });
-        }
+        feedbackBanner.onRefreshAcknowledge('（已重读最新记录，请核对当前状态）');
       }
-      return allReadsOk;
+      return jobsRes.ok;
     } catch (err) {
       loading = false;
       feedbackBanner.setState({
@@ -1281,14 +1140,18 @@ export function createJobBoardApp(
       await refresh();
     },
     getJobs: () => jobs,
-    getPreferences: () => preferences,
     getMobileHistoryMode: () => mobileHistoryMode,
     setMobileHistoryMode(mode) {
       mobileHistoryMode = mode;
       renderModules();
     },
     getActivePage: () => navState.activePage,
-    setActivePage(page) {
+    getScheduleView: () => navState.scheduleView,
+    setActivePage(page, view) {
+      if (page === 'schedule' && view) {
+        navState.scheduleView = view;
+        if (navState.activePage === page) renderModules();
+      }
       switchPage(page);
     },
     destroy() {
