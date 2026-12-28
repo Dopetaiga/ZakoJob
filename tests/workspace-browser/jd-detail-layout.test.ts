@@ -171,7 +171,7 @@ describe('JD 只读详情实际渲染行宽与多端验证', () => {
 
       const card = page.locator('.zj-desktop-card').first();
       await card.waitFor();
-      await card.getByRole('button', { name: '查看 JD' }).click();
+      await card.getByRole('button', { name: /岗位详情/ }).click();
 
       const desktop1280 = await measureJdLayout(page);
       assert.ok(
@@ -211,7 +211,8 @@ describe('JD 只读详情实际渲染行宽与多端验证', () => {
       await page.locator('dialog[open].zj-dialog-detail button[aria-label="关闭详情"]').click();
       // 已有公司与职位的岗位不再有标题旁编辑入口，经「更多」菜单打开编辑岗位资料
       await card.getByRole('button', { name: /更多操作/ }).click();
-      await page.getByRole('button', { name: '编辑岗位资料' }).click();
+      await page.getByRole('button', { name: '岗位详情', exact: true }).click();
+      await page.getByRole('button', { name: '编辑资料' }).click();
       const editDialog = page.locator('dialog[open].zj-dialog-form');
       const rawStoredJd = await editDialog.getByLabel('岗位描述 JD（可选）').inputValue();
       assert.equal(rawStoredJd, BYTEDANCE_SEED_JD);
@@ -239,7 +240,7 @@ describe('JD 只读详情实际渲染行宽与多端验证', () => {
 
       const mobileCard = page.locator('.zj-mobile-card').first();
       await mobileCard.waitFor();
-      await mobileCard.getByRole('button', { name: '查看 JD' }).click();
+      await mobileCard.getByRole('button', { name: /岗位详情/ }).click();
 
       const m390 = await measureJdLayout(page);
       assert.ok(m390.docOverflow <= 0, `390px 页面不应横向溢出: ${m390.docOverflow}`);
@@ -284,7 +285,7 @@ describe('JD 只读详情实际渲染行宽与多端验证', () => {
 
       const cards = page.locator('.zj-desktop-card');
       await cards.first().waitFor();
-      await cards.first().getByRole('button', { name: '查看 JD' }).click();
+      await cards.first().getByRole('button', { name: /岗位详情/ }).click();
       const englishMeasure = await measureJdLayout(page);
       assert.ok(englishMeasure.renderedText.includes('low-latency distributed systems for real-time inference at global scale'));
       assert.ok(englishMeasure.renderedText.includes('TypeScript, Node.js, and browser performance profiling in production.'));
@@ -299,7 +300,7 @@ describe('JD 只读详情实际渲染行宽与多端验证', () => {
 
       const plainCard = cards.filter({ hasText: '平实科技' });
       await plainCard.waitFor();
-      await plainCard.getByRole('button', { name: '查看 JD' }).click();
+      await plainCard.getByRole('button', { name: /岗位详情/ }).click();
       const plainMeasure = await measureJdLayout(page);
       assert.equal(plainMeasure.renderedText, PLAIN_SHORT_JD);
     } finally {

@@ -7,6 +7,7 @@ export interface FeedbackState {
   message: string;
   /** Whether a refresh check action should be shown (e.g. unknown or conflict) */
   allowRefresh?: boolean;
+  undo?: () => void;
   /** Whether this alert persists across a successful read refresh until solved or dismissed */
   sticky?: boolean;
 }
@@ -60,7 +61,13 @@ export function createFeedbackBanner(options: {
   dismissBtn.setAttribute('aria-label', '关闭提示');
   dismissBtn.append(createIcon('x'));
 
-  actions.append(refreshBtn, dismissBtn);
+  const undoBtn = document.createElement('button');
+  undoBtn.type = 'button';
+  undoBtn.className = 'zj-feedback-action-btn';
+  undoBtn.dataset.action = 'undo-result';
+  undoBtn.textContent = '撤销';
+  undoBtn.addEventListener('click', () => state.undo?.());
+  actions.append(undoBtn, refreshBtn, dismissBtn);
   root.append(textWrap, actions);
 
   let state: FeedbackState = { tone: 'idle', message: '' };
@@ -88,6 +95,7 @@ export function createFeedbackBanner(options: {
         : 'status',
     );
     messageEl.textContent = state.message;
+    undoBtn.hidden = !state.undo;
     refreshBtn.hidden = !state.allowRefresh || !options.onRefresh;
     dismissBtn.hidden = state.tone === 'saving';
   };
@@ -104,7 +112,7 @@ export function createFeedbackBanner(options: {
           state = { tone: 'idle', message: '' };
           render();
         }
-      }, 3200);
+      }, next.undo ? 10000 : 3200);
     }
   };
 
