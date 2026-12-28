@@ -98,7 +98,7 @@ test.describe('IndexedDB 适配器（2.1）', () => {
       jobId: 'job-a21-1',
       expectedVersion: 2,
       nodeId: 'node-a21-second',
-      step: { kind: 'interview', round: '二面', scheduledAt: { precision: 'datetime', date: '2026-12-02', time: '15:30' } },
+      step: { kind: 'interview', round: '二面', scheduledAt: { precision: 'datetime', date: '2026-12-02', time: '15:30', timeZone: 'Asia/Shanghai' } },
     });
     expect(step.status).toBe('confirmed');
 
@@ -116,7 +116,7 @@ test.describe('IndexedDB 适配器（2.1）', () => {
     expect(flow).toHaveLength(1);
     expect(flow[0]!.kind).toBe('interview');
     expect(flow[0]!.round).toBe('二面');
-    expect(flow[0]!.scheduledAt).toEqual({ precision: 'datetime', date: '2026-12-02', time: '15:30' });
+    expect(flow[0]!.scheduledAt).toEqual({ precision: 'datetime', date: '2026-12-02', time: '15:30', timeZone: 'Asia/Shanghai' });
   });
 
   test('手机偏好单独设置后，桌面仍沿用共用布局', async ({ page }) => {

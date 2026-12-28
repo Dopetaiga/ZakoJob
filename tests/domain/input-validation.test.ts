@@ -8,6 +8,16 @@ test('日期精度保留，日历中不存在的日期返回错误', () => {
   assert.ok(validateDeadline({ precision: 'datetime', date: '2026-11-31', time: '10:30' }));
 });
 
+test('具体时刻须提供命名时区，拒绝数字偏移量和未知名称', () => {
+  const clock = { precision: 'datetime', date: '2026-11-27', time: '15:00' } as const;
+  for (const timeZone of [undefined, '', ' ', 'CST', 'PST', 'Mars/Olympus', '+08:00', '-0500']) {
+    assert.match(validateDeadline({ ...clock, timeZone }) ?? '', /IANA/);
+  }
+  for (const timeZone of ['UTC', 'Asia/Shanghai', 'America/New_York', 'Etc/GMT+5']) {
+    assert.equal(validateDeadline({ ...clock, timeZone }), null);
+  }
+});
+
 test('保存后岗位仍能识别，链接可由浏览器打开', () => {
   assert.equal(createJob({ postingUrl: 'file:///job' }).ok, false);
   const created = createJob({ postingUrl: 'https://example.org/hiring' });

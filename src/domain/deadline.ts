@@ -5,8 +5,35 @@ import type { Deadline } from './types.ts';
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+// IANA tzdb 中不含斜杠的名称及历史链接。部分运行时还会猜测 CST、PST 等缩写。
+const SINGLE_PART_ZONES = new Set([
+  'CET', 'CST6CDT', 'Cuba', 'EET', 'EST', 'EST5EDT', 'Egypt', 'Eire', 'GB', 'GB-Eire',
+  'GMT', 'GMT+0', 'GMT-0', 'GMT0', 'Greenwich', 'HST', 'Hongkong', 'Iceland', 'Iran',
+  'Israel', 'Jamaica', 'Japan', 'Kwajalein', 'Libya', 'MET', 'MST', 'MST7MDT', 'NZ',
+  'NZ-CHAT', 'Navajo', 'PRC', 'PST8PDT', 'Poland', 'Portugal', 'ROC', 'ROK', 'Singapore',
+  'Turkey', 'UCT', 'UTC', 'Universal', 'W-SU', 'WET', 'Zulu',
+]);
+
 /** 校验期限格式；通过时返回 null，否则返回可直接展示的问题说明。 */
 export function validateDeadline(deadline: Deadline): string | null {
+  const issue = validateDeadlineFormat(deadline);
+  if (issue || deadline.precision === 'date') return issue;
+
+  // Intl 也接受数字偏移量，写入时只允许命名时区。
+  const zone = deadline.timeZone;
+  if (typeof zone === 'string' && (zone.includes('/') || SINGLE_PART_ZONES.has(zone))) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: zone });
+      return null;
+    } catch {
+      // 未知时区与缺失时区统一提示。
+    }
+  }
+  return '具体时刻必须提供有效的 IANA 时区，例如 Asia/Shanghai。';
+}
+
+/** 旧备份可能没有时区，读取时仅检查日期和时刻格式。 */
+export function validateDeadlineFormat(deadline: Deadline): string | null {
   if (!DATE_PATTERN.test(deadline.date)) {
     return `日期格式应为 YYYY-MM-DD，收到「${deadline.date}」`;
   }

@@ -103,7 +103,7 @@ describe('书面 Offer 与答复期限（2.3）', () => {
     const created = createJob({ postingUrl: 'https://jobs.example.com/qr-4005' });
     assert.ok(created.ok);
     const step = logOfferStep(created.job, created.job.version, {
-      replyDeadline: { precision: 'datetime', date: '2026-01-01', time: '18:00' },
+      replyDeadline: { precision: 'datetime', date: '2026-01-01', time: '18:00', timeZone: 'Asia/Shanghai' },
     });
     assert.ok(step.ok);
 
@@ -115,6 +115,7 @@ describe('书面 Offer 与答复期限（2.3）', () => {
       precision: 'datetime',
       date: '2026-01-01',
       time: '18:00',
+      timeZone: 'Asia/Shanghai',
     });
   });
 });

@@ -88,13 +88,13 @@ export async function prepareFictionalDataset(store: JobBoardStore): Promise<rea
   assertConfirmed(
     await submit({
       kind: 'log-step', jobId: qh.jobId, expectedVersion: 2, nodeId: qh.first,
-      step: { kind: 'interview', round: '一面', scheduledAt: { precision: 'datetime', date: '2026-11-24', time: '14:00' } },
+      step: { kind: 'interview', round: '一面', scheduledAt: { precision: 'datetime', date: '2026-11-24', time: '14:00', timeZone: 'Asia/Shanghai' } },
     }),
     '青禾 登记一面',
   );
   const second = await submit({
     kind: 'log-step', jobId: qh.jobId, expectedVersion: 3, nodeId: qh.second,
-    step: { kind: 'interview', round: '二面', scheduledAt: { precision: 'datetime', date: '2026-11-27', time: '15:00' } },
+    step: { kind: 'interview', round: '二面', scheduledAt: { precision: 'datetime', date: '2026-11-27', time: '15:00', timeZone: 'Asia/Shanghai' } },
   });
   assertConfirmed(second, '青禾 登记二面（待面试）');
   assertConfirmed(
@@ -211,7 +211,7 @@ export async function verifySessionContinues(store: JobBoardStore): Promise<Reco
     jobId: FICTIONAL.sessionJobId,
     expectedVersion: job?.version ?? 0,
     nodeId: 'qa-fic-node-newsession-first',
-    step: { kind: 'interview', round: '一面', scheduledAt: { precision: 'datetime', date: '2026-12-01', time: '10:00' } },
+    step: { kind: 'interview', round: '一面', scheduledAt: { precision: 'datetime', date: '2026-12-01', time: '10:00', timeZone: 'Asia/Shanghai' } },
   });
   assertConfirmed(updated, '新会话继续提交命令');
   return { versionAfter: updated.status === 'confirmed' ? updated.job.version : null };
@@ -271,7 +271,7 @@ export function verifyBackupShape(backup: BackupFile, sourceJobs?: readonly Job[
   const second = requireNode(qinghe, 2, 'interview', '青禾末节点');
   assertEqual(second.round, '二面', '青禾末节点轮次');
   assertEqual(second.status, 'pending', '青禾二面待面试');
-  assertDeepEqual(second.scheduledAt, { precision: 'datetime', date: '2026-11-27', time: '15:00' }, '青禾二面时刻精度');
+  assertDeepEqual(second.scheduledAt, { precision: 'datetime', date: '2026-11-27', time: '15:00', timeZone: 'Asia/Shanghai' }, '青禾二面时刻精度');
   assertEqual(qinghe.starred, true, '青禾星标');
 
   // 拾光：OC + Offer（仅日期）+ 已拒

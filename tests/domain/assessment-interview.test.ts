@@ -47,7 +47,7 @@ describe('笔试 / 测评（2.2）', () => {
     const created = createJob({ postingUrl: 'https://jobs.example.com/qr-3002' });
     assert.ok(created.ok);
     const step = logAssessmentStep(created.job, created.job.version, {
-      deadline: { precision: 'datetime', date: '2026-12-01', time: '23:59' },
+      deadline: { precision: 'datetime', date: '2026-12-01', time: '23:59', timeZone: 'Asia/Shanghai' },
     });
     assert.ok(step.ok);
     const nodeBefore = assessmentOf(step.job.flow[0]);
@@ -64,6 +64,7 @@ describe('笔试 / 测评（2.2）', () => {
       precision: 'datetime',
       date: '2026-12-01',
       time: '23:59',
+      timeZone: 'Asia/Shanghai',
     });
     assert.equal(done.job.flow.length, 1);
     assert.equal(done.job.version, step.job.version + 1);
@@ -161,7 +162,7 @@ describe('更正早期面试（2.2）', () => {
     assert.ok(marked.ok);
     const second = logInterviewStep(marked.job, marked.job.version, {
       round: '二面',
-      scheduledAt: { precision: 'datetime', date: '2026-12-05', time: '14:00' },
+      scheduledAt: { precision: 'datetime', date: '2026-12-05', time: '14:00', timeZone: 'Asia/Shanghai' },
     });
     assert.ok(second.ok);
     const secondNode = interviewOf(second.job.flow[1]);
@@ -191,6 +192,7 @@ describe('更正早期面试（2.2）', () => {
       precision: 'datetime',
       date: '2026-12-05',
       time: '14:00',
+      timeZone: 'Asia/Shanghai',
     });
     assert.equal(getLatestFlowNode(corrected.job)?.id, secondNode.id);
   });

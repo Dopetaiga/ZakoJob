@@ -17,7 +17,7 @@ export type CalendarDate = string;
 /** 用户输入的时刻，24 小时制 HH:mm。 */
 export type ClockTime = string;
 
-/** IANA 时区名称，仅在期限精确到时刻时可选提供。 */
+/** IANA 时区名称，写入具体时刻时必填，兼容缺少时区的旧记录。 */
 export type TimeZoneName = string;
 
 /**

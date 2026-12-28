@@ -196,6 +196,15 @@ async function scenarioDatePrecision({ openStore }: ScenarioContext) {
     '仅日期期限不得补出时刻',
   );
 
+  const clock = { precision: 'datetime', date: '2026-11-27', time: '15:00' } as const;
+  for (const timeZone of [undefined, 'Mars/Olympus', '+08:00']) {
+    const rejected = await store.submitJobCommand({
+      kind: 'log-step', jobId, expectedVersion: assessment.version, nodeId: 'qa-sc3-invalid',
+      step: { kind: 'offer', replyDeadline: { ...clock, timeZone } },
+    });
+    expectRejected(rejected, '拒绝缺失或无效时区', 'invalidInput');
+  }
+
   const interview = expectConfirmed(
     await store.submitJobCommand({
       kind: 'log-step',
@@ -205,7 +214,7 @@ async function scenarioDatePrecision({ openStore }: ScenarioContext) {
       step: {
         kind: 'interview',
         round: '二面',
-        scheduledAt: { precision: 'datetime', date: '2026-11-27', time: '15:00' },
+        scheduledAt: { precision: 'datetime', date: '2026-11-27', time: '15:00', timeZone: 'Asia/Shanghai' },
       },
     }),
     '登记二面（精确时刻）',
@@ -213,14 +222,22 @@ async function scenarioDatePrecision({ openStore }: ScenarioContext) {
   const interviewNode = interview.flow[1];
   assertDeepEqual(
     interviewNode && interviewNode.kind === 'interview' ? interviewNode.scheduledAt : null,
-    { precision: 'datetime', date: '2026-11-27', time: '15:00' },
+    { precision: 'datetime', date: '2026-11-27', time: '15:00', timeZone: 'Asia/Shanghai' },
     '精确时刻期限保留 time 字段',
   );
+
+  const invalidEdit = await store.submitJobCommand({
+    kind: 'update-step', jobId, expectedVersion: interview.version, nodeId: 'qa-sc3-interview',
+    payload: { targetKind: 'interview', patch: { scheduledAt: clock } },
+  });
+  expectRejected(invalidEdit, '更正时刻也需要时区', 'invalidInput');
 
   // 另一个句柄重读，精度必须原样
   const reader = await openStore();
   const rereadJob = assertPresent(assertOk(await reader.getJob(jobId), '重读岗位'), '重读岗位');
   const rereadFlow = rereadJob.flow;
+  assertEqual(rereadJob.version, interview.version, '拒绝更正不推进版本');
+  assertDeepEqual(rereadFlow, interview.flow, '重读保留纯日期和时区');
   assertEqual(rereadFlow.length, 2, '重读节点数量');
   return { dateOnly: '2026-11-28', datetime: '2026-11-27T15:00' };
 }

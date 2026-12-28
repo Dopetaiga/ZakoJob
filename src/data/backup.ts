@@ -7,7 +7,7 @@
  * 两种运行模式共用本格式，编解码保留日期或具体时刻两种精度。
  */
 
-import { validateDeadline } from '../domain/index.ts';
+import { validateDeadlineFormat } from '../domain/index.ts';
 import type {
   AppliedNode,
   AssessmentNode,
@@ -78,7 +78,7 @@ function checkDeadline(
   }
   const date = value.date;
   if (precision === 'date') {
-    const message = validateDeadline({ precision: 'date', date });
+    const message = validateDeadlineFormat({ precision: 'date', date });
     if (message) {
       issues.push({ path, message });
       return null;
@@ -90,7 +90,7 @@ function checkDeadline(
     return null;
   }
   const time = value.time;
-  const message = validateDeadline({ precision: 'datetime', date, time });
+  const message = validateDeadlineFormat({ precision: 'datetime', date, time });
   if (message) {
     issues.push({ path, message });
     return null;

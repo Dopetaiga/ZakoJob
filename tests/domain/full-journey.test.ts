@@ -85,7 +85,7 @@ describe('完整旅程（4.1）', () => {
 
     // 面试改期（改为具体时刻）并标为已面
     const rescheduled = updateInterviewStep(current, current.version, firstNode.id, {
-      scheduledAt: { precision: 'datetime', date: '2026-12-02', time: '15:30' },
+      scheduledAt: { precision: 'datetime', date: '2026-12-02', time: '15:30', timeZone: 'Asia/Shanghai' },
     });
     assert.ok(rescheduled.ok);
     current = rescheduled.job;
@@ -128,6 +128,7 @@ describe('完整旅程（4.1）', () => {
       precision: 'datetime',
       date: '2026-12-02',
       time: '15:30',
+      timeZone: 'Asia/Shanghai',
     });
 
     const offerFinal = current.flow[4] as OfferNode;

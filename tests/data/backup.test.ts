@@ -65,6 +65,19 @@ function buildSampleJobs(): Job[] {
 }
 
 describe('备份编解码往返', () => {
+  it('旧备份中的具体时刻保留缺失或历史时区值', () => {
+    for (const timeZone of [undefined, 'Legacy/Zone']) {
+      const jobs = buildSampleJobs();
+      const node = jobs[2]!.flow[1]!;
+      assert.ok(node.kind === 'interview' && node.scheduledAt?.precision === 'datetime');
+      node.scheduledAt.timeZone = timeZone;
+      const file = JSON.parse(JSON.stringify(encodeBackup(jobs, defaultBoardPreferences())));
+      const decoded = decodeBackup(file);
+      assert.ok(decoded.ok);
+      assert.deepEqual(decoded.backup.applications[2]!.flow[1], file.applications[2].flow[1]);
+    }
+  });
+
   it('空流程、首条二面、空期限、仅日期与具体时刻均按原精度回读', () => {
     const jobs = buildSampleJobs();
     const preferences: BoardPreferences = {

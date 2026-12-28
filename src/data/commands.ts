@@ -74,13 +74,19 @@ function checkOptionalDeadline(value: unknown, label: string): string | null {
   }
   const date = value.date;
   if (precision === 'date') {
+    if (value.time !== undefined || value.timeZone !== undefined) {
+      return `${label}：纯日期不能携带时刻或时区。`;
+    }
     const message = validateDeadline({ precision: 'date', date });
     return message ? `${label}：${message}` : null;
   }
   if (typeof value.time !== 'string') {
     return `${label} 的时刻必须是字符串。`;
   }
-  const message = validateDeadline({ precision: 'datetime', date, time: value.time });
+  const message = validateDeadline({
+    precision, date, time: value.time,
+    timeZone: typeof value.timeZone === 'string' ? value.timeZone : undefined,
+  });
   return message ? `${label}：${message}` : null;
 }
 

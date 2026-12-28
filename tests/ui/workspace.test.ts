@@ -2398,7 +2398,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
         step: {
           kind: 'interview',
           round: '二面',
-          scheduledAt: { precision: 'datetime', date: '2026-11-27', time: '15:00' },
+          scheduledAt: { precision: 'datetime', date: '2026-11-27', time: '15:00', timeZone: 'Asia/Shanghai' },
         },
       });
       await mem.store.submitJobCommand({

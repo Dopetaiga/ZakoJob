@@ -330,7 +330,7 @@ export function buildDeadlineFromInputs(
         precision: 'datetime',
         date,
         time: clock,
-        ...(getLocalTimeZone() ? { timeZone: getLocalTimeZone() } : {}),
+        timeZone: getLocalTimeZone(),
       }
     : { precision: 'date', date };
 

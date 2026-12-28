@@ -49,7 +49,7 @@ test('按岗位登记二面后原子递增版本，另一客户端可见', async
     step: {
       kind: 'interview',
       round: '二面',
-      scheduledAt: { precision: 'datetime', date: '2026-12-01', time: '14:00' },
+      scheduledAt: { precision: 'datetime', date: '2026-12-01', time: '14:00', timeZone: 'Asia/Shanghai' },
     },
   });
   assert.equal(logged.status, 'confirmed');

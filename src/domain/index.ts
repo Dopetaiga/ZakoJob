@@ -34,7 +34,7 @@ export type {
 
 export { getLatestFlowNode, isFollowingUp, orderJobList } from './derive.ts';
 export { newId, type IdFactory } from './ids.ts';
-export { validateDeadline } from './deadline.ts';
+export { validateDeadline, validateDeadlineFormat } from './deadline.ts';
 
 export type {
   ApplicationOutcome,
