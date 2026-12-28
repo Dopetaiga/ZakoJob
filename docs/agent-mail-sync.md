@@ -72,7 +72,7 @@ curl --fail-with-body \
   "$ZAKOJOB_SITE/api/agent/jobs/现有岗位ID"
 ```
 
-`GET /api/agent/jobs` 和兼容入口 `GET /api/agent/board` 返回 `{"jobs":[...]}`，包含活跃及已结束岗位、全部流程节点和最新 `version`。`GET /api/agent/jobs/:id` 返回 `{"job":...}`，未找到时 `job` 为 `null`。
+`GET /api/agent/jobs` 返回 `{"jobs":[...]}`，包含活跃及已结束岗位、全部流程节点和最新 `version`。`GET /api/agent/jobs/:id` 返回 `{"job":...}`，未找到时 `job` 为 `null`。
 
 创建岗位示例：
 

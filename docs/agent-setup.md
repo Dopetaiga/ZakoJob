@@ -46,7 +46,7 @@
    npm ci
    npm run dev
    ```
-3. 启动成功后，将终端输出的访问地址告诉用户；若用户想先看示例数据，可告知在同一地址打开 `/schedule-demo.html?scene=dense-month`。
+3. 本机启动与构建预览共用 `http://localhost:5173`，一次运行一个。若端口占用，报告冲突并确认是否已有 ZakoJob 实例。端口可用后在原址重试。若用户想先看示例数据，可在同一地址打开 `/schedule-demo.html?scene=dense-month`。
 4. **必须提醒**：数据保存在当前浏览器的 IndexedDB 中，**请固定使用同一个浏览器和同一个地址（含端口）打开**，换浏览器或换端口会看到空白看板。
 
 #### 后续更新

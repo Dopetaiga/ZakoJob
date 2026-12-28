@@ -184,7 +184,7 @@ async function routeApi(
     return new Response(null, { status: 204 });
   }
 
-  if ((method === 'GET' && (path === '/api/agent/jobs' || path === '/api/agent/board'))) {
+  if (method === 'GET' && path === '/api/agent/jobs') {
     return json({ jobs: await listJobs(db) });
   }
 
@@ -281,7 +281,6 @@ async function routeApi(
     path === '/api/board/backup/import' ||
     path === '/api/agent/health' ||
     path === '/api/agent/jobs' ||
-    path === '/api/agent/board' ||
     path === '/api/agent/commands' ||
     /^\/api\/agent\/jobs\/[^/]+$/.test(path);
   if (knownPath) {

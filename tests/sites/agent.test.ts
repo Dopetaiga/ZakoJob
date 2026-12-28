@@ -82,7 +82,7 @@ test('Agent 无 Cookie 与站点身份头即可读取完整岗位及单条版本
   });
   assert.equal((await ended.json() as { status: string }).status, 'confirmed');
 
-  const list = await agentFetch(enabled, '/api/agent/board');
+  const list = await agentFetch(enabled, '/api/agent/jobs');
   assert.equal(list.status, 200);
   const jobs = (await list.json() as { jobs: Array<{ id: string; version: number; outcome: unknown }> }).jobs;
   assert.equal(jobs.length, 1);
@@ -94,9 +94,8 @@ test('Agent 无 Cookie 与站点身份头即可读取完整岗位及单条版本
   assert.equal(single.status, 200);
   assert.equal((await single.json() as { job: { version: number } }).job.version, 2);
 
-  const jobsAlias = await agentFetch(enabled, '/api/agent/jobs');
-  assert.equal(jobsAlias.status, 200);
-  assert.equal((await jobsAlias.json() as { jobs: unknown[] }).jobs.length, 1);
+  const removedAlias = await agentFetch(enabled, '/api/agent/board');
+  assert.equal(removedAlias.status, 404);
 });
 
 test('Agent health 与最小路由面不暴露偏好和备份', async () => {
