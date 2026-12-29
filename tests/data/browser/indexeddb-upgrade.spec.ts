@@ -62,7 +62,7 @@ async function readDatabase(page: Page) {
 
 const originalRows = { jobs: legacyBoard.applications, preferences: [legacyBoard.preferences] };
 const upgradedRows = {
-  ...originalRows, invitations: [], invitationStates: [], invitationEvents: [], withdrawnInterviews: [],
+  ...originalRows, invitations: [], invitationMessages: [], invitationStates: [], invitationEvents: [], withdrawnInterviews: [],
 };
 
 test('v1 旧页阻塞时提示重试，关闭后不擅自升级，刷新保留岗位、版本、顺序、时间和隐藏偏好', async ({ page, context }) => {
@@ -137,7 +137,8 @@ test('回执或撤回标记落库后中止时整次回滚，重开后原节点�
   });
   expect(saved.rows.invitationStates).toEqual([{ jobId: third.jobId, nodeId: third.nodeId, entryStatus: 'active' }]);
   expect(saved.rows.invitationEvents).toHaveLength(1);
-  expect(saved.rows.invitations).toMatchObject([{ messages: [{ text: third.invitation.message.text }] }]);
+  expect(saved.rows.invitations).toMatchObject([{ messages: [] }]);
+  expect(saved.rows.invitationMessages).toMatchObject([{ message: { text: third.invitation.message.text } }]);
   expect(await reopened.evaluate((store, cmd) => store.submitJobCommand(cmd), third))
     .toMatchObject({ status: 'confirmed', job: { version: 8 } });
   expect(await reopened.evaluate((store, cmd) => store.submitJobCommand(cmd), removeThird))
@@ -157,6 +158,7 @@ test('回执或撤回标记落库后中止时整次回滚，重开后原节点�
   }
   const after = await readDatabase(page);
   expect(after.rows.invitations).toEqual([]);
+  expect(after.rows.invitationMessages).toEqual([]);
   expect(after.rows.invitationStates).toEqual([]);
   expect(after.rows.invitationEvents).toEqual([{
     jobId: third.jobId, nodeId: third.nodeId, eventId: third.invitation.eventId,
@@ -268,6 +270,43 @@ test('两标签修改同一场时拒绝过期改期，详情读取失败不影�
   expect(JSON.stringify(read)).not.toMatch(/private-detail-read-failed|rooms\.example|虚构三面|manual-edit|local-third-invite/);
 });
 
+test('改期和单封删除只读取消息键，不读取或改写旧信；同一发送时刻按录入顺序查看', async ({ page }) => {
+  await createV1(page);
+  const board = await openBoard(page);
+  expect(await board.evaluate((store, cmd) => store.submitJobCommand(cmd), third))
+    .toMatchObject({ status: 'confirmed' });
+  const saved = await readDatabase(page);
+  await page.evaluate(() => {
+    const getAll = IDBIndex.prototype.getAll;
+    IDBIndex.prototype.getAll = function (...args) {
+      if (this.objectStore.name === 'invitationMessages') throw new Error('禁止读取历史正文');
+      return getAll.apply(this, args);
+    };
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'invitationMessages') throw new Error('禁止改写原文');
+      return put.apply(this, args);
+    };
+  });
+  const moved = await board.evaluate(store => store.submitJobCommand({
+    kind: 'update-step', jobId: 'qa-v1-2', nodeId: 'third', expectedVersion: 8,
+    payload: { targetKind: 'interview', patch: { scheduledAt: null } },
+    invitation: { eventId: 'a-last', message: { complete: true, text: '虚构的第二封' } },
+  }));
+  expect(moved).toMatchObject({ status: 'confirmed', job: { version: 9 } });
+  expect(await board.evaluate(store => store.getInvitation!('qa-v1-2', 'third'))).toMatchObject({ ok: false });
+  const reader = await page.context().newPage();
+  await openHarness(reader);
+  const other = await openBoard(reader);
+  const read = await other.evaluate(store => store.getInvitation!('qa-v1-2', 'third'));
+  expect(read.ok && read.value?.messages.map(message => message.eventId)).toEqual(['local-third-invite', 'a-last']);
+  const removed = await board.evaluate(store => store.submitInvitation!({
+    kind: 'delete-message', jobId: 'qa-v1-2', nodeId: 'third', expectedVersion: 9, eventId: 'a-last',
+  }));
+  expect(removed).toMatchObject({ status: 'confirmed', job: { version: 10 } });
+  expect((await readDatabase(page)).rows.invitationMessages).toEqual(saved.rows.invitationMessages);
+});
+
 test('旧版无法降库，新版连接响应 versionchange，过期页面不另建空板', async ({ page }) => {
   await createV1(page);
   await page.goto(server.baseUrl);
@@ -288,4 +327,28 @@ test('旧版无法降库，新版连接响应 versionchange，过期页面不另
   await page.reload();
   await expect(page.getByText(/请使用兼容版本打开/)).toBeVisible();
   expect(await readDatabase(page)).toEqual({ version: 3, rows: upgradedRows });
+});
+
+test('早期 v2 联调库仍按原结构读写，撤回同步清理内嵌副本', async ({ page }) => {
+  await createV1(page);
+  await page.evaluate(name => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open(name, 2);
+    open.onupgradeneeded = () => {
+      const keyPath = ['jobId', 'nodeId'];
+      open.result.createObjectStore('invitations', { keyPath });
+      open.result.createObjectStore('invitationStates', { keyPath });
+      open.result.createObjectStore('invitationEvents', { keyPath: 'eventId' }).createIndex('byInterview', keyPath);
+      open.result.createObjectStore('withdrawnInterviews');
+    };
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { open.result.close(); resolve(); };
+  }), BOARD_DATABASE_NAME);
+  const board = await openBoard(page);
+  expect(await board.evaluate((store, cmd) => store.submitJobCommand(cmd), third)).toMatchObject({ status: 'confirmed' });
+  const read = await board.evaluate(store => store.getInvitation!('qa-v1-2', 'third'));
+  expect(read.ok && read.value?.messages[0]?.text).toEqual(third.invitation.message.text);
+  const undo = await board.evaluate((store, cmd) =>
+    store.submitJobCommand({ ...cmd, confirmInvitationDeletion: true }), removeThird);
+  expect(undo).toMatchObject({ status: 'confirmed', job: { version: 9 } });
+  expect((await readDatabase(page)).rows.invitations).toEqual([]);
 });

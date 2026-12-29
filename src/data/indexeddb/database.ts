@@ -5,10 +5,10 @@ export const JOBS_STORE = 'jobs';
 export const PREFERENCES_STORE = 'preferences';
 export const STATES_STORE = 'invitationStates';
 export const DETAILS_STORE = 'invitations';
+export const MESSAGES_STORE = 'invitationMessages';
 export const EVENTS_STORE = 'invitationEvents';
 export const WITHDRAWN_STORE = 'withdrawnInterviews';
 export const INTERVIEW_INDEX = 'byInterview';
-export const INVITATION_STORES = [STATES_STORE, DETAILS_STORE, EVENTS_STORE, WITHDRAWN_STORE];
 
 function upgrade(database: IDBDatabase, oldVersion: number): void {
   if (oldVersion === 0) {
@@ -24,6 +24,8 @@ function upgrade(database: IDBDatabase, oldVersion: number): void {
   const interviewKey = ['jobId', 'nodeId'];
   database.createObjectStore(STATES_STORE, { keyPath: interviewKey });
   database.createObjectStore(DETAILS_STORE, { keyPath: interviewKey });
+  const messages = database.createObjectStore(MESSAGES_STORE, { keyPath: 'message.eventId' });
+  messages.createIndex(INTERVIEW_INDEX, interviewKey);
   const events = database.createObjectStore(EVENTS_STORE, { keyPath: 'eventId' });
   events.createIndex(INTERVIEW_INDEX, interviewKey);
   database.createObjectStore(WITHDRAWN_STORE);

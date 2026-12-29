@@ -33,13 +33,15 @@ import {
 } from '../contract.ts';
 import { decodeBackup, encodeBackup } from '../backup.ts';
 import {
-  BOARD_DATABASE_NAME, DETAILS_STORE, INVITATION_STORES, JOBS_STORE, PREFERENCES_STORE, STATES_STORE,
+  BOARD_DATABASE_NAME, DETAILS_STORE, EVENTS_STORE, MESSAGES_STORE, JOBS_STORE, PREFERENCES_STORE,
+  STATES_STORE, WITHDRAWN_STORE,
   openDatabase, promisifyRequest,
 } from './database.ts';
 import { validatePreferencesPatch } from '../preferences.ts';
 import { commandValidationFailure, validateJobCommand } from '../commands.ts';
 import { validateInvitationCommand, validateInvitationExtension } from '../invitations.ts';
 import { saveBoardChange } from './commands.ts';
+import { readMessages } from './messages.ts';
 
 export { BOARD_DATABASE_NAME };
 const PREFERENCES_KEY = 'board';
@@ -76,6 +78,10 @@ export async function createIndexedDbJobBoard(
     options.indexedDB ?? globalThis.indexedDB,
     options.databaseName ?? BOARD_DATABASE_NAME,
   );
+  // 早期 v2 联调库的原信内嵌在单场详情中，仍可原地读写，不能删库重建。
+  const detailStores = database.objectStoreNames.contains(MESSAGES_STORE)
+    ? [DETAILS_STORE, MESSAGES_STORE] : [DETAILS_STORE];
+  const writeStores = [JOBS_STORE, STATES_STORE, EVENTS_STORE, WITHDRAWN_STORE, ...detailStores];
 
   const readJobs = async (store: IDBObjectStore): Promise<readonly Job[]> => {
     const rows = await promisifyRequest(store.getAll() as IDBRequest<Job[]>);
@@ -112,7 +118,7 @@ export async function createIndexedDbJobBoard(
     try {
       // 固定本次提交内容，避免等待另一标签页释放事务时草稿发生变化。
       const change = structuredClone(command);
-      return await runTransaction([JOBS_STORE, ...INVITATION_STORES], 'readwrite', tx =>
+      return await runTransaction(writeStores, 'readwrite', tx =>
         saveBoardChange(tx, change));
     } catch {
       // 数据库异常可能包含键或写入内容，不传递给页面或日志。
@@ -150,7 +156,7 @@ export async function createIndexedDbJobBoard(
       try {
         const states = await runTransaction([STATES_STORE], 'readonly', tx =>
           promisifyRequest(tx.objectStore(STATES_STORE).getAll() as IDBRequest<InvitationState[]>));
-        return { ok: true, value: states };
+        return { ok: true, value: states.map(({ jobId, nodeId, entryStatus }) => ({ jobId, nodeId, entryStatus })) };
       } catch {
         return { ok: false, failure: unavailable('无法读取邀请状态，请刷新重试。') };
       }
@@ -158,9 +164,13 @@ export async function createIndexedDbJobBoard(
 
     async getInvitation(jobId: JobId, nodeId: FlowNodeId): Promise<ReadResult<InvitationDetail | null>> {
       try {
-        const detail = await runTransaction([DETAILS_STORE], 'readonly', tx =>
-          promisifyRequest(tx.objectStore(DETAILS_STORE).get([jobId, nodeId]) as IDBRequest<InvitationDetail | undefined>));
-        return { ok: true, value: detail ?? null };
+        const detail = await runTransaction(detailStores, 'readonly', async tx => {
+          const stored = await promisifyRequest(
+            tx.objectStore(DETAILS_STORE).get([jobId, nodeId]) as IDBRequest<InvitationDetail | undefined>,
+          );
+          return stored ? readMessages(tx, stored) : null;
+        });
+        return { ok: true, value: detail };
       } catch {
         return { ok: false, failure: unavailable('无法读取此场邀请，请重试。') };
       }
