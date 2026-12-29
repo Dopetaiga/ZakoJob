@@ -14,8 +14,6 @@
 
 import type { Job, JobId } from '../../domain/index.ts';
 import {
-  BACKUP_FORMAT,
-  BACKUP_VERSION,
   defaultBoardPreferences,
   type BackupIssue,
   type BackupFile,
@@ -30,7 +28,8 @@ import {
   type ReadResult,
   type StorageReadFailure,
 } from '../contract.ts';
-import { decodeBackup } from '../backup.ts';
+import { decodeBackup, encodeBackup } from '../backup.ts';
+import { BOARD_DATABASE_NAME, JOBS_STORE, PREFERENCES_STORE, openDatabase, promisifyRequest } from './database.ts';
 import { validatePreferencesPatch } from '../preferences.ts';
 import {
   commandValidationFailure,
@@ -39,11 +38,7 @@ import {
   validateJobCommand,
 } from '../commands.ts';
 
-/** 缺省数据库名：独立于旧原型数据，应用回退时保留已写数据。 */
-export const BOARD_DATABASE_NAME = 'zakoujob-board';
-const DATABASE_VERSION = 1;
-const JOBS_STORE = 'jobs';
-const PREFERENCES_STORE = 'preferences';
+export { BOARD_DATABASE_NAME };
 const PREFERENCES_KEY = 'board';
 
 /** 适配器选项：测试可注入独立的数据库工厂与库名（专属浏览器 fixture 亦复用）。 */
@@ -55,34 +50,6 @@ export interface IndexedDbStoreOptions {
    * 用于验证「写入中途失败时目标保持导入前的状态」。
    */
   hooks?: { onImportWrite?: () => void };
-}
-
-function promisifyRequest<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB 请求失败。'));
-  });
-}
-
-function openDatabase(options: IndexedDbStoreOptions): Promise<IDBDatabase> {
-  const factory = options.indexedDB ?? globalThis.indexedDB;
-  if (!factory) {
-    return Promise.reject(new Error('当前环境不支持 IndexedDB。'));
-  }
-  return new Promise((resolve, reject) => {
-    const request = factory.open(options.databaseName ?? BOARD_DATABASE_NAME, DATABASE_VERSION);
-    request.onupgradeneeded = () => {
-      const database = request.result;
-      if (!database.objectStoreNames.contains(JOBS_STORE)) {
-        database.createObjectStore(JOBS_STORE, { keyPath: 'id' });
-      }
-      if (!database.objectStoreNames.contains(PREFERENCES_STORE)) {
-        database.createObjectStore(PREFERENCES_STORE);
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('无法打开本地数据库。'));
-  });
 }
 
 /** 打开失败或环境不支持时返回的读取失败。 */
@@ -102,7 +69,10 @@ function readFailureFrom(error: unknown): StorageReadFailure {
 export async function createIndexedDbJobBoard(
   options: IndexedDbStoreOptions = {},
 ): Promise<JobBoardStore> {
-  const database = await openDatabase(options);
+  const database = await openDatabase(
+    options.indexedDB ?? globalThis.indexedDB,
+    options.databaseName ?? BOARD_DATABASE_NAME,
+  );
 
   const readJobs = async (store: IDBObjectStore): Promise<readonly Job[]> => {
     const rows = await promisifyRequest(store.getAll() as IDBRequest<Job[]>);
@@ -276,12 +246,7 @@ export async function createIndexedDbJobBoard(
         });
         return {
           ok: true,
-          backup: {
-            format: BACKUP_FORMAT,
-            version: BACKUP_VERSION,
-            applications: snapshot.jobs,
-            preferences: snapshot.preferences ?? defaultBoardPreferences(),
-          },
+          backup: encodeBackup(snapshot.jobs, snapshot.preferences ?? defaultBoardPreferences()),
         };
       } catch (error) {
         return { ok: false, failure: readFailureFrom(error) };
