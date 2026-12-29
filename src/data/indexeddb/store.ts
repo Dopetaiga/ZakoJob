@@ -5,17 +5,15 @@
  * 在同一浏览器配置、同一站点来源持久保存岗位与偏好，断网时仍可写。
  *
  * 事务规则：
- * - 岗位命令在一个 `readwrite` 事务内核对版本、应用领域动作并更新记录，
+ * - 岗位与邀请命令在一个 `readwrite` 事务内核对版本、应用领域动作并更新记录，
  *   以事务完成为成功；事务中止返回失败，读回值仍是先前已提交的数据。
  * - 偏好按补丁只写提供的范围，保留其他范围。
  * - 导出用同一个跨对象存储的只读事务读取全部岗位与偏好，得到一致快照。
  * - 导入在一次读写事务内完成空板断言、岗位插入与偏好替换；任一步失败整体回滚。
  */
 
-import type { Job, JobId } from '../../domain/index.ts';
+import type { FlowNodeId, Job, JobId } from '../../domain/index.ts';
 import {
-  BACKUP_FORMAT,
-  BACKUP_VERSION,
   defaultBoardPreferences,
   type BackupIssue,
   type BackupFile,
@@ -23,6 +21,9 @@ import {
   type CommandOutcome,
   type ExportOutcome,
   type ImportOutcome,
+  type InvitationCommand,
+  type InvitationDetail,
+  type InvitationState,
   type JobBoardStore,
   type JobCommand,
   type PreferencesOutcome,
@@ -30,20 +31,17 @@ import {
   type ReadResult,
   type StorageReadFailure,
 } from '../contract.ts';
-import { decodeBackup } from '../backup.ts';
-import { validatePreferencesPatch } from '../preferences.ts';
+import { decodeBackup, encodeBackup } from '../backup.ts';
 import {
-  commandValidationFailure,
-  dispatchCreateJobCommand,
-  dispatchJobCommand,
-  validateJobCommand,
-} from '../commands.ts';
+  BOARD_DATABASE_NAME, DETAILS_STORE, INVITATION_STORES, JOBS_STORE, PREFERENCES_STORE, STATES_STORE,
+  openDatabase, promisifyRequest,
+} from './database.ts';
+import { validatePreferencesPatch } from '../preferences.ts';
+import { commandValidationFailure, validateJobCommand } from '../commands.ts';
+import { validateInvitationCommand, validateInvitationExtension } from '../invitations.ts';
+import { saveBoardChange } from './commands.ts';
 
-/** 缺省数据库名：独立于旧原型数据，应用回退时保留已写数据。 */
-export const BOARD_DATABASE_NAME = 'zakoujob-board';
-const DATABASE_VERSION = 1;
-const JOBS_STORE = 'jobs';
-const PREFERENCES_STORE = 'preferences';
+export { BOARD_DATABASE_NAME };
 const PREFERENCES_KEY = 'board';
 
 /** 适配器选项：测试可注入独立的数据库工厂与库名（专属浏览器 fixture 亦复用）。 */
@@ -55,34 +53,6 @@ export interface IndexedDbStoreOptions {
    * 用于验证「写入中途失败时目标保持导入前的状态」。
    */
   hooks?: { onImportWrite?: () => void };
-}
-
-function promisifyRequest<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB 请求失败。'));
-  });
-}
-
-function openDatabase(options: IndexedDbStoreOptions): Promise<IDBDatabase> {
-  const factory = options.indexedDB ?? globalThis.indexedDB;
-  if (!factory) {
-    return Promise.reject(new Error('当前环境不支持 IndexedDB。'));
-  }
-  return new Promise((resolve, reject) => {
-    const request = factory.open(options.databaseName ?? BOARD_DATABASE_NAME, DATABASE_VERSION);
-    request.onupgradeneeded = () => {
-      const database = request.result;
-      if (!database.objectStoreNames.contains(JOBS_STORE)) {
-        database.createObjectStore(JOBS_STORE, { keyPath: 'id' });
-      }
-      if (!database.objectStoreNames.contains(PREFERENCES_STORE)) {
-        database.createObjectStore(PREFERENCES_STORE);
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('无法打开本地数据库。'));
-  });
 }
 
 /** 打开失败或环境不支持时返回的读取失败。 */
@@ -102,7 +72,10 @@ function readFailureFrom(error: unknown): StorageReadFailure {
 export async function createIndexedDbJobBoard(
   options: IndexedDbStoreOptions = {},
 ): Promise<JobBoardStore> {
-  const database = await openDatabase(options);
+  const database = await openDatabase(
+    options.indexedDB ?? globalThis.indexedDB,
+    options.databaseName ?? BOARD_DATABASE_NAME,
+  );
 
   const readJobs = async (store: IDBObjectStore): Promise<readonly Job[]> => {
     const rows = await promisifyRequest(store.getAll() as IDBRequest<Job[]>);
@@ -135,6 +108,18 @@ export async function createIndexedDbJobBoard(
     }
   }
 
+  async function submitChange(command: JobCommand | InvitationCommand): Promise<CommandOutcome> {
+    try {
+      // 固定本次提交内容，避免等待另一标签页释放事务时草稿发生变化。
+      const change = structuredClone(command);
+      return await runTransaction([JOBS_STORE, ...INVITATION_STORES], 'readwrite', tx =>
+        saveBoardChange(tx, change));
+    } catch {
+      // 数据库异常可能包含键或写入内容，不传递给页面或日志。
+      return { status: 'failed', message: '本地看板保存失败，请检查浏览器存储空间并刷新重试。' };
+    }
+  }
+
   const store = {
     mode: 'indexeddb' as const,
 
@@ -161,55 +146,36 @@ export async function createIndexedDbJobBoard(
       }
     },
 
-    async submitJobCommand(command: JobCommand): Promise<CommandOutcome> {
-      const validationMessage = validateJobCommand(command);
-      if (validationMessage) {
-        return { status: 'rejected', failure: commandValidationFailure(validationMessage) };
-      }
+    async listInvitationStates(): Promise<ReadResult<readonly InvitationState[]>> {
       try {
-        if (command.kind === 'create-job') {
-          return await runTransaction<CommandOutcome>([JOBS_STORE], 'readwrite', async (tx) => {
-            const jobs = tx.objectStore(JOBS_STORE);
-            const existing = await promisifyRequest(
-              jobs.get(command.jobId) as IDBRequest<Job | undefined>,
-            );
-            if (existing) {
-              return { status: 'rejected', failure: { reason: 'versionConflict' } };
-            }
-            const created = dispatchCreateJobCommand(command);
-            if (!created.ok) {
-              return { status: 'rejected', failure: created.failure };
-            }
-            // 稳定 ID 插入且禁止覆盖同 ID 记录。
-            await promisifyRequest(jobs.add(created.job));
-            return { status: 'confirmed', job: created.job };
-          });
-        }
-
-        return await runTransaction<CommandOutcome>([JOBS_STORE], 'readwrite', async (tx) => {
-          const jobs = tx.objectStore(JOBS_STORE);
-          const current = await promisifyRequest(
-            jobs.get(command.jobId) as IDBRequest<Job | undefined>,
-          );
-          if (!current) {
-            return {
-              status: 'rejected',
-              failure: {
-                reason: 'invalidInput',
-                message: `岗位「${command.jobId}」不存在，可能已被删除或属于另一浏览器。`,
-              },
-            };
-          }
-          const applied = dispatchJobCommand(current, command);
-          if (!applied.ok) {
-            return { status: 'rejected', failure: applied.failure };
-          }
-          await promisifyRequest(jobs.put(applied.job));
-          return { status: 'confirmed', job: applied.job };
-        });
-      } catch (error) {
-        return { status: 'failed', message: readFailureMessage(error) };
+        const states = await runTransaction([STATES_STORE], 'readonly', tx =>
+          promisifyRequest(tx.objectStore(STATES_STORE).getAll() as IDBRequest<InvitationState[]>));
+        return { ok: true, value: states };
+      } catch {
+        return { ok: false, failure: unavailable('无法读取邀请状态，请刷新重试。') };
       }
+    },
+
+    async getInvitation(jobId: JobId, nodeId: FlowNodeId): Promise<ReadResult<InvitationDetail | null>> {
+      try {
+        const detail = await runTransaction([DETAILS_STORE], 'readonly', tx =>
+          promisifyRequest(tx.objectStore(DETAILS_STORE).get([jobId, nodeId]) as IDBRequest<InvitationDetail | undefined>));
+        return { ok: true, value: detail ?? null };
+      } catch {
+        return { ok: false, failure: unavailable('无法读取此场邀请，请重试。') };
+      }
+    },
+
+    async submitJobCommand(command: JobCommand): Promise<CommandOutcome> {
+      const issue = validateJobCommand(command) ?? validateInvitationExtension(command);
+      if (issue) return { status: 'rejected', failure: commandValidationFailure(issue) };
+      return submitChange(command);
+    },
+
+    async submitInvitation(command: InvitationCommand): Promise<CommandOutcome> {
+      const issue = validateInvitationCommand(command);
+      if (issue) return { status: 'rejected', failure: commandValidationFailure(issue) };
+      return submitChange(command);
     },
 
     async getPreferences(): Promise<ReadResult<BoardPreferences>> {
@@ -276,12 +242,7 @@ export async function createIndexedDbJobBoard(
         });
         return {
           ok: true,
-          backup: {
-            format: BACKUP_FORMAT,
-            version: BACKUP_VERSION,
-            applications: snapshot.jobs,
-            preferences: snapshot.preferences ?? defaultBoardPreferences(),
-          },
+          backup: encodeBackup(snapshot.jobs, snapshot.preferences ?? defaultBoardPreferences()),
         };
       } catch (error) {
         return { ok: false, failure: readFailureFrom(error) };
