@@ -52,14 +52,14 @@ export function validateDeadline(deadline: Deadline): string | null {
 /** 旧备份可能没有时区，读取时仅检查日期和时刻格式。 */
 export function validateDeadlineFormat(deadline: Deadline): string | null {
   if (!DATE_PATTERN.test(deadline.date)) {
-    return `日期格式应为 YYYY-MM-DD，收到「${deadline.date}」`;
+    return '日期格式应为 YYYY-MM-DD。';
   }
   const day = new Date(`${deadline.date}T00:00:00Z`);
   if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== deadline.date) {
     return '请输入有效的日历日期。';
   }
   if (deadline.precision === 'datetime' && !TIME_PATTERN.test(deadline.time)) {
-    return `时刻格式应为 24 小时制 HH:mm，收到「${deadline.time}」`;
+    return '时刻格式应为 24 小时制 HH:mm。';
   }
   return null;
 }
