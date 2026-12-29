@@ -162,7 +162,15 @@ test('按消息键追加、排序、只删一封、整场清除，同一事件�
   assert.equal((await submitInvitation(db, {
     ...append, expectedVersion: 5, invitation: invitation('letters-mail'),
   })).status, 'rejected');
-  const clear = await submitInvitation(db, { ...target, kind: 'clear-invitation', expectedVersion: 5 });
+  const clearCommand = { ...target, kind: 'clear-invitation', expectedVersion: 5 } as const;
+  await db.prepare(`CREATE TRIGGER skip_one_letter BEFORE DELETE ON invitation_messages
+    WHEN OLD.event_id = 'tie' BEGIN SELECT RAISE(IGNORE); END`).run();
+  assert.equal((await submitInvitation(db, clearCommand)).status, 'rejected');
+  await db.prepare('DROP TRIGGER skip_one_letter').run();
+  assert.equal((await getJob(db, jobId))?.version, 5);
+  assert.equal((await readInvitationEvent(db, 'newest'))?.message, 'saved');
+  assert.deepEqual((await read())?.messages.map(m => m.eventId), ['newest', 'tie']);
+  const clear = await submitInvitation(db, clearCommand);
   assert.equal(clear.status, 'confirmed');
   assert.equal(clear.job.version, 6);
   assert.equal(clear.job.flow.length, 1);
@@ -287,6 +295,8 @@ test('原子晋级需要有效授权、两项独立权限、岗位版本和一�
   const confirmation = { tokenHash: 'one-use', fingerprint: 'whole-operation', bindingId: 'binding', policyVersion };
   const options = { ...agentOptions(command, policyVersion), confirmation };
   assert.ok(await createInvitationConfirmation(db, { ...confirmation, expiresAt: Date.now() + 120_000 }));
+  assert.equal(await commit({ ...options, fingerprint: 'changed-request' }), false);
+  assert.ok(await isInvitationConfirmationValid(db, confirmation));
   for (const [action, table] of [['UPDATE', 'jobs'], ['INSERT', 'invitation_messages']]) {
     await db.prepare(`CREATE TRIGGER skip_write BEFORE ${action} ON ${table} BEGIN SELECT RAISE(IGNORE); END`).run();
     assert.equal(await commit(options), false);
@@ -304,6 +314,26 @@ test('原子晋级需要有效授权、两项独立权限、岗位版本和一�
   assert.equal(await commit(options), false);
   assert.equal((await getInvitation(db, jobId, command.nodeId))?.messages.length, 1);
   assert.equal((await getJob(db, jobId))?.version, 3);
+});
+
+test('仅允许保存原文的身份不能沿用入口，普通改期仍可在同一版本保存原信并停用旧入口', async () => {
+  const jobId = 'message-only';
+  const original = await firstInterview(jobId, true);
+  const command: JobCommand = {
+    kind: 'update-step', jobId, nodeId: original.flow[0].id, expectedVersion: 2,
+    payload: { targetKind: 'interview', patch: { scheduledAt: day(22) } },
+    invitation: { eventId: 'message-only-event', message: { ...mail, text: '改期通知，入口待确认。' } },
+  };
+  const next = dispatch(original, command);
+  const version = await setPolicy({ allowFields: false });
+  assert.equal(await saveAgentJob(db, next, original, undefined,
+    agentOptions({ ...command, keepEntry: true }, version)), false);
+  assert.deepEqual(await getJob(db, jobId), original);
+  assert.ok(await saveAgentJob(db, next, original, undefined, agentOptions(command, version)));
+  const saved = await getInvitation(db, jobId, command.nodeId);
+  assert.equal(saved?.entryStatus, 'review');
+  assert.equal(saved.messages.length, 2);
+  assert.equal((await readInvitationEvent(db, 'message-only-event'))?.fields, 'notSubmitted');
 });
 
 test('撤回遇到并发晋级、同一事件键跨岗位竞争，失败一端不留删除标记、晋级或副本', async () => {
