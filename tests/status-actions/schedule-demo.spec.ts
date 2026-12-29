@@ -1,7 +1,7 @@
 /**
- * schedule-demo.html 跨入口与十场景实测回归：
+ * schedule-demo.html 跨入口与日程场景实测回归：
  * 验证静态版（IndexedDB 产物）与 Sites 构建（D1 产物）均包含独立可访问的 schedule-demo.html、
- * demo.html 可发现入口、10 场景 URL 直达与固定今日 2026-11-27、隔离存储不污染真实数据、
+ * demo.html 可发现入口、场景 URL 直达与固定今日 2026-11-27、隔离存储不污染个人看板、
  * 真实岗位卡来源改动实时同步日历与时间线，以及 320/390/1024/1440/1920 五档宽度布局契约。
  */
 import assert from 'node:assert/strict';
@@ -15,12 +15,13 @@ import { startSitesBoard, type SitesBoard } from './harness-sites.ts';
 const WAIT = 8000;
 const SCREENSHOT_DIR = process.env.ZJ_DEMO_SCREENSHOT_DIR || '';
 
-const TEN_SCENES: ReadonlyArray<{
+const SCENES: ReadonlyArray<{
   id: string;
   label: string;
   minJobs: number;
 }> = [
   { id: 'dense-month', label: '十余岗位密集月', minJobs: 13 },
+  { id: 'invitations', label: '面试邀请', minJobs: 8 },
   { id: 'sparse', label: '稀疏周', minJobs: 3 },
   { id: 'same-day-multi', label: '多岗位同日', minJobs: 5 },
   { id: 'same-job-same-day', label: '同岗同日', minJobs: 3 },
@@ -52,7 +53,7 @@ async function assertNoHorizontalPageOverflow(page: Page, ctx: string): Promise<
   );
 }
 
-describe('schedule-demo 独立入口与十场景实测', () => {
+describe('schedule-demo 独立入口与日程场景实测', () => {
   describe('静态构建入口与五档宽度布局', () => {
     let idbBoard: IdbBoard;
     before(async () => {
@@ -62,7 +63,7 @@ describe('schedule-demo 独立入口与十场景实测', () => {
       await idbBoard?.close();
     });
 
-    it('demo.html 可发现并打开 schedule-demo.html，十场景链接直达、来源修改联动、样例隔离', async () => {
+    it('demo.html 可发现并打开 schedule-demo.html，场景链接直达、来源修改联动、样例隔离', async () => {
       const { context, page, errors } = await idbBoard.newPage({ width: 1440, height: 900 });
       try {
         // 1. 先进入真实 index.html 写入一条私人测试记录，确认 schedule-demo 与其完全隔离
@@ -88,8 +89,8 @@ describe('schedule-demo 独立入口与十场景实测', () => {
           'schedule-demo 不得混入真实看板本地记录',
         );
 
-        // 3. 逐一验证 10 场景均可通过 ?scene= 链接直达并固定今天 2026-11-27
-        for (const scene of TEN_SCENES) {
+        // 3. 逐一验证各场景均可通过 ?scene= 链接直达并固定今天 2026-11-27
+        for (const scene of SCENES) {
           const url = new URL(`schedule-demo.html?scene=${scene.id}`, idbBoard.baseUrl).toString();
           await page.goto(url, { waitUntil: 'networkidle' });
           await page.locator(`[data-scene="${scene.id}"].is-active`).waitFor({ timeout: WAIT });
@@ -179,22 +180,20 @@ describe('schedule-demo 独立入口与十场景实测', () => {
           const sectionAdd = page.locator('.zj-jobs-section .zj-section-heading [data-action="add-job"]');
           assert.equal(await sectionAdd.count(), 1);
           const headingMetrics = await page.evaluate(() => {
-            const head = document.querySelector<HTMLElement>('.zj-jobs-section .zj-section-heading');
-            const title = head?.querySelector<HTMLElement>('.zj-section-title-group');
+            const head = document.querySelector<HTMLElement>('.zj-jobs-section .zj-board-controls');
+            const group = head?.querySelector<HTMLElement>('[data-action="toggle-group-by-company"]');
             const btn = head?.querySelector<HTMLElement>('[data-action="add-job"]');
-            if (!head || !title || !btn) return null;
-            const tr = title.getBoundingClientRect();
+            if (!group || !btn) return null;
+            const gr = group.getBoundingClientRect();
             const br = btn.getBoundingClientRect();
             return {
-              titleMid: tr.top + tr.height / 2,
-              btnMid: br.top + br.height / 2,
-              sameRow: Math.abs(tr.top + tr.height / 2 - (br.top + br.height / 2)) < 24,
-              btnHeight: br.height,
+              sameRow: gr.right <= br.left && Math.abs(gr.top + gr.height / 2 - (br.top + br.height / 2)) <= 1,
+              minTarget: Math.min(gr.width, gr.height, br.width, br.height),
             };
           });
-          assert.ok(headingMetrics && headingMetrics.sameRow, `${width}px 标题与添加岗位应在同一行垂直居中`);
+          assert.ok(headingMetrics?.sameRow, `${width}px 分组与添加岗位应在同一行垂直居中`);
           if (width < 768) {
-            assert.ok(headingMetrics.btnHeight >= 44, `${width}px 添加岗位触控高度应 >= 44px`);
+            assert.ok(headingMetrics.minTarget >= 44, `${width}px 分组与添加岗位触控区均应 >= 44px`);
           }
           await assertNoHorizontalPageOverflow(page, `${width}px 看板页`);
 
