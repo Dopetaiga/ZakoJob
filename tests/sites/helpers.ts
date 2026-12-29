@@ -68,6 +68,7 @@ export async function createBoardInstance(options: {
   name: string;
   ownerId: string;
   agentToken?: string;
+  nativeMcpEnabled?: boolean;
 }): Promise<BoardInstance> {
   const scriptPath = await buildTestWorker();
   const mf = new Miniflare({
@@ -80,6 +81,7 @@ export async function createBoardInstance(options: {
     bindings: {
       OWNER_USER_ID: options.ownerId,
       ...(options.agentToken ? { AGENT_API_TOKEN: options.agentToken } : {}),
+      ...(options.nativeMcpEnabled ? { SITES_MCP_ENABLED: 'true' } : {}),
     },
   });
   const ready = await mf.ready;
