@@ -6,6 +6,7 @@ import {
   formatStepTitle,
   getJobDisplayName,
   getLatestStep,
+  getLocalTimeZone,
   inferNextInterviewRound,
   isEditableStepKind,
   splitStepTimeForInput,
@@ -76,7 +77,7 @@ export function createStepFormDialog(
   dialogOptions?: CreateStepFormDialogOptions,
 ): StepFormDialogHandle {
   const dialog = document.createElement('dialog');
-  dialog.className = 'zj-dialog';
+  dialog.className = 'zj-dialog zj-dialog-step';
   dialog.setAttribute('aria-label', '进展环节表单');
 
   const form = document.createElement('form');
@@ -191,6 +192,14 @@ export function createStepFormDialog(
   const clockField = makeField('时间（可选）', clockInput);
   timeGroup.append(dateField, clockField);
 
+  const zoneInput = document.createElement('input');
+  zoneInput.className = 'zj-form-input';
+  zoneInput.name = 'timeZone';
+  zoneInput.placeholder = '例如 Asia/Shanghai';
+  zoneInput.autocomplete = 'off';
+  zoneInput.spellcheck = false;
+  const zoneField = makeField('时区（IANA）', zoneInput);
+
   const timeClearRow = document.createElement('div');
   timeClearRow.className = 'zj-time-helper-row';
   const clearTimeBtn = document.createElement('button');
@@ -200,6 +209,7 @@ export function createStepFormDialog(
   clearTimeBtn.addEventListener('click', () => {
     dateInput.value = '';
     clockInput.value = '';
+    syncVisibility();
   });
   timeClearRow.append(clearTimeBtn);
 
@@ -235,6 +245,7 @@ export function createStepFormDialog(
     interviewStatusField,
     assessmentStatusField,
     timeGroup,
+    zoneField,
     timeClearRow,
     errorEl,
     actions,
@@ -270,6 +281,7 @@ export function createStepFormDialog(
     interviewStatusField.hidden = mode !== 'edit' || !boundEditable || !isInterview;
     assessmentStatusField.hidden = mode !== 'edit' || !boundEditable || !isAssessment;
     timeGroup.hidden = !hasTime;
+    zoneField.hidden = !hasTime || !clockInput.value;
     timeClearRow.hidden = !hasTime;
     submitBtn.hidden = !editableForm;
     withdrawBtn.hidden =
@@ -317,6 +329,7 @@ export function createStepFormDialog(
 
   kindSelect.addEventListener('change', syncVisibility);
   roundSelect.addEventListener('change', syncVisibility);
+  clockInput.addEventListener('input', syncVisibility);
   closeBtn.addEventListener('click', () => !submitting && close());
   cancelBtn.addEventListener('click', () => !submitting && close());
   dialog.addEventListener('click', (e) => {
@@ -335,10 +348,11 @@ export function createStepFormDialog(
     const kind = kindSelect.value as AddStepInput['kind'];
     let timeVal;
     if (kind === 'interview' || kind === 'assessment' || kind === 'written_offer') {
-      const parsedTime = buildDeadlineFromInputs(dateInput.value, clockInput.value);
+      const parsedTime = buildDeadlineFromInputs(dateInput.value, clockInput.value, zoneInput.value.trim());
       if (!parsedTime.ok) {
         showError(parsedTime.error);
-        dateInput.focus();
+        if (dateInput.value && clockInput.value) zoneInput.focus();
+        else dateInput.focus();
         return;
       }
       timeVal = deadlineToStepTime(parsedTime.value);
@@ -415,6 +429,12 @@ export function createStepFormDialog(
     }
   });
 
+  const selectRound = (round: string) => {
+    const preset = PRESET_ROUNDS.includes(round);
+    roundSelect.value = preset ? round : '__custom__';
+    customRoundInput.value = preset ? '' : round;
+  };
+
   return {
     dialog,
     openCreate(job, trigger, fallbackFocus) {
@@ -429,13 +449,8 @@ export function createStepFormDialog(
       lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       kindSelect.value = 'interview';
-      const defaultRound = inferNextInterviewRound(job.steps);
-      if (PRESET_ROUNDS.includes(defaultRound)) {
-        roundSelect.value = defaultRound;
-      } else {
-        roundSelect.value = '__custom__';
-        customRoundInput.value = defaultRound;
-      }
+      selectRound(inferNextInterviewRound(job.steps));
+      zoneInput.value = getLocalTimeZone() ?? '';
       interviewStatusSelect.value = 'pending';
       titleEl.textContent = `其他进展 · ${getJobDisplayName(job)}`;
       contextBanner.hidden = true;
@@ -456,20 +471,17 @@ export function createStepFormDialog(
       lastTrigger = trigger ?? null;
       lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
-      kindSelect.value = prefill.kind === 'written_offer' ? 'written_offer' : prefill.kind;
-      if (prefill.roundLabel) {
-        if (PRESET_ROUNDS.includes(prefill.roundLabel)) {
-          roundSelect.value = prefill.roundLabel;
-        } else {
-          roundSelect.value = '__custom__';
-          customRoundInput.value = prefill.roundLabel;
-        }
-      }
+      kindSelect.value = prefill.kind;
+      selectRound(prefill.roundLabel ?? inferNextInterviewRound(job.steps));
+      zoneInput.value = prefill.timeZone ?? getLocalTimeZone() ?? '';
       if (prefill.date) dateInput.value = prefill.date;
       if (prefill.time) clockInput.value = prefill.time;
       interviewStatusSelect.value = 'pending';
-      titleEl.textContent = `核对进展 · ${getJobDisplayName(job)}`;
-      contextBanner.textContent = '请核对邮件提取的进展与时间，再确认登记。';
+      const target = [job.company, job.position].filter(Boolean).join(' · ') || getJobDisplayName(job);
+      titleEl.textContent = `核对进展 · ${target}`;
+      contextBanner.textContent = prefill.time && !prefill.timeZone
+        ? '链接未注明时区。请核对下方默认的设备时区，必要时修改后再登记。'
+        : '请核对进展与时间，再确认登记。';
       contextBanner.hidden = false;
       showError('');
       syncVisibility();
@@ -499,26 +511,18 @@ export function createStepFormDialog(
         : `当前末节点：${formatStepInlineText(targetStep)}（仅可撤回此末步，不改动已有其他节点）`;
       contextBanner.hidden = false;
 
+      const time = targetStep.kind === 'interview' ? targetStep.scheduledAt
+        : targetStep.kind === 'assessment' || targetStep.kind === 'written_offer' ? targetStep.deadline
+        : undefined;
+      const parts = splitStepTimeForInput(time);
+      dateInput.value = parts.date;
+      clockInput.value = parts.clock;
+      zoneInput.value = time?.timeZone ?? getLocalTimeZone() ?? '';
       if (targetStep.kind === 'interview') {
-        if (PRESET_ROUNDS.includes(targetStep.roundLabel)) {
-          roundSelect.value = targetStep.roundLabel;
-        } else {
-          roundSelect.value = '__custom__';
-          customRoundInput.value = targetStep.roundLabel;
-        }
+        selectRound(targetStep.roundLabel);
         interviewStatusSelect.value = targetStep.status;
-        const parts = splitStepTimeForInput(targetStep.scheduledAt);
-        dateInput.value = parts.date;
-        clockInput.value = parts.clock;
       } else if (targetStep.kind === 'assessment') {
         assessmentStatusSelect.value = String(targetStep.completed);
-        const parts = splitStepTimeForInput(targetStep.deadline);
-        dateInput.value = parts.date;
-        clockInput.value = parts.clock;
-      } else if (targetStep.kind === 'written_offer') {
-        const parts = splitStepTimeForInput(targetStep.deadline);
-        dateInput.value = parts.date;
-        clockInput.value = parts.clock;
       }
 
       showError('');

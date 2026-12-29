@@ -319,11 +319,12 @@ export function splitStepTimeForInput(time?: StepTimeValue): {
 
 /**
  * Builds a domain-validated Deadline/StepTimeValue from form date + optional clock inputs,
- * preserving calendar date and local timezone without shifting date-only values to UTC midnight.
+ * preserving the selected time zone without shifting date-only values to UTC midnight.
  */
 export function buildDeadlineFromInputs(
   dateInput: string,
   clockInput: string,
+  timeZone = getLocalTimeZone(),
 ): { ok: true; value?: Deadline } | { ok: false; error: string } {
   const date = dateInput.trim();
   const clock = clockInput.trim();
@@ -338,7 +339,7 @@ export function buildDeadlineFromInputs(
         precision: 'datetime',
         date,
         time: clock,
-        timeZone: getLocalTimeZone(),
+        timeZone,
       }
     : { precision: 'date', date };
 

@@ -44,6 +44,38 @@ describe('Agent 邮件预填载荷', () => {
     assert.equal(parsed?.mode === 'log-step' ? parsed.step.time : 'unexpected', undefined);
   });
 
+  it('仅凭招聘链接预填，保留缺省轮次以及来源时区', () => {
+    const payload: LogStepPrefill = {
+      mode: 'log-step',
+      url: 'https://jobs.example.com/roles?id=42',
+      step: { kind: 'interview', date: '2028-02-29', time: '10:00', timeZone: 'America/Los_Angeles' },
+    };
+    assert.deepEqual(parsePrefill(encodePrefill(payload)), payload);
+    const legacy = { ...payload, step: { kind: 'assessment', date: '2027-01-10', time: '00:00' } } as const;
+    assert.deepEqual(parsePrefill(encodePrefill(legacy)), legacy);
+    const partial = { mode: 'log-step', company: '青禾', step: { kind: 'interview' } } as const;
+    assert.deepEqual(parsePrefill(encodePrefill(partial)), partial);
+  });
+
+  it('有其他匹配线索时也拒绝非法链接、无效时区、日期与时区混用及超长字段', () => {
+    const step = { kind: 'written_offer', date: '2027-01-10', time: '10:00' };
+    for (const fields of [
+      { url: 'file:///jobs/42' },
+      { url: 'https://user:pass@jobs.example.com/42' },
+      { url: 'https://jobs.example.com/' + 'a'.repeat(2048) },
+      { jobId: ' ', company: '青禾', position: '工程师' },
+      { step: { kind: 'interview', roundLabel: ' '.repeat(129) } },
+      { step: { kind: 'assessment', date: step.date, timeZone: 'UTC' } },
+      { step: { ...step, time: '24:00' } },
+      ...['', 'PST', '+08:00', 'Mars/Olympus', 'x'.repeat(257), null].map(timeZone => ({
+        step: { ...step, timeZone },
+      })),
+    ]) {
+      const payload = { mode: 'log-step', jobId: 'job-42', step, ...fields };
+      assert.equal(parsePrefill(rawBase64Url(JSON.stringify(payload))), null, JSON.stringify(fields));
+    }
+  });
+
   it('拒绝非法 JSON、非法模式、超长字符串和超大载荷', () => {
     assert.equal(parsePrefill('not-json'), null);
     assert.equal(parsePrefill(rawBase64Url('{"mode":"delete-everything"}')), null);

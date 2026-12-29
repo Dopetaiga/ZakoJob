@@ -18,6 +18,7 @@ import { chromium, type Browser, type Page } from '@playwright/test';
 import { Miniflare } from 'miniflare';
 import { build } from 'vite';
 import type { Job } from '../../src/domain/index.ts';
+import { encodePrefill } from '../../src/ui/prefill.ts';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 const FICTIONAL_LOCAL_OWNER_ID = 'fictional-local-owner-001';
@@ -285,6 +286,74 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
     } finally {
       await context.close();
     }
+  });
+
+  it('预填首读失败、恢复跟进后读回失败均可重试，登记使用随后重读的版本和轮次', async (t) => {
+    const { context, page, errors } = await createIsolatedPage();
+    t.after(() => context.close());
+    const db = await mf.getD1Database('DB');
+    const readJob = async (): Promise<Job> => {
+      const row = await db.prepare('SELECT version, data FROM jobs').first<{ version: string; data: string }>();
+      assert.ok(row);
+      return { ...JSON.parse(row.data), version: Number(row.version) };
+    };
+    const profile = { company: '虚构远山', position: '开发' };
+    const invite = (roundLabel?: string) => baseUrl + '#prefill=' + encodePrefill({
+      mode: 'log-step', ...profile, step: { kind: 'interview', roundLabel },
+    });
+    const dialog = page.getByRole('dialog');
+    await page.goto(invite('二面'));
+    await dialog.getByRole('button', { name: '添加' }).click();
+    await dialog.getByRole('button', { name: '登记' }).click();
+    await page.getByRole('button', { name: /^已挂 ·/ }).click();
+    await page.locator('[data-action="undo-result"]').waitFor();
+    const ended = await readJob();
+    assert.equal(ended.version, 3);
+    assert.equal(ended.outcome?.status, 'closedByEmployer');
+
+    await page.goto('about:blank');
+    let reads = 0;
+    await page.route('**/api/board/jobs', route => {
+      reads++;
+      return reads === 1 || reads === 3 ? route.abort() : route.continue();
+    });
+    await page.goto(invite());
+    const retry = page.locator('[data-action="refresh-from-banner"]');
+    await retry.waitFor();
+    assert.equal(page.url(), invite());
+    assert.equal(await dialog.count(), 0);
+    await retry.click();
+    await dialog.getByText('匹配的申请已结束').waitFor();
+    assert.equal(new URL(page.url()).hash, '');
+    assert.deepEqual(await readJob(), ended);
+    assert.equal(commandRequestCount, 3);
+    await dialog.getByRole('button', { name: /恢复跟进/ }).click();
+    await retry.waitFor();
+    assert.equal(reads, 3);
+    assert.equal(await dialog.count(), 0);
+    assert.equal(commandRequestCount, 4);
+    assert.deepEqual(await readJob(), { ...ended, version: 4, outcome: null });
+
+    // Another owner tab records a new interview while this tab awaits a successful read.
+    const other = await context.newPage();
+    await other.goto(invite('三面'));
+    await other.getByRole('button', { name: '登记', exact: true }).click();
+    await other.getByRole('dialog').waitFor({ state: 'hidden' });
+    await other.close();
+    await retry.click();
+    assert.equal(await dialog.getByLabel('面试轮次').inputValue(), '四面');
+    assert.equal(reads, 4);
+    assert.equal(commandRequestCount, 5);
+    await dialog.getByRole('button', { name: '登记' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    const final = await readJob();
+    assert.equal(commandRequestCount, 6);
+    assert.equal(final.version, 6);
+    assert.equal(final.id, ended.id);
+    assert.deepEqual(final.flow[0], ended.flow[0]);
+    assert.deepEqual(final.flow.map(node => node.kind === 'interview' && [node.round, node.status]),
+      [['二面', 'pending'], ['三面', 'pending'], ['四面', 'pending']]);
+    assert.deepEqual(errors, []);
   });
 
   it('发送前断网：阻止提交并提示未完成，恢复联网与刷新后未自动重复写入 D1', async () => {

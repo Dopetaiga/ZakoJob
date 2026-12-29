@@ -1,3 +1,4 @@
+import { validateDeadline, validateDeadlineFormat, type Deadline } from '../domain/index.ts';
 import { sanitizeHttpUrl } from './format.ts';
 
 export const PREFILL_MAX_ENCODED_LENGTH = 32_768;
@@ -19,6 +20,7 @@ export interface PrefillStep {
   roundLabel?: string;
   date?: string;
   time?: string;
+  timeZone?: string;
 }
 
 export interface CreateJobPrefill {
@@ -34,6 +36,7 @@ export interface CreateJobPrefill {
 export interface LogStepPrefill {
   mode: 'log-step';
   jobId?: string;
+  url?: string;
   company?: string;
   position?: string;
   step: PrefillStep;
@@ -65,32 +68,17 @@ function readOptionalString(
 ): string | undefined | null {
   const value = source[key];
   if (value === undefined) return undefined;
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (trimmed.length > maxLength) return null;
-  return trimmed;
+  if (typeof value !== 'string' || value.length > maxLength) return null;
+  return value.trim();
 }
 
-function isCalendarDate(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
-}
-
-function isClockTime(value: string): boolean {
-  const match = /^(\d{2}):(\d{2})$/.exec(value);
-  if (!match) return false;
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+function readPostingUrl(source: Record<string, unknown>): string | undefined | null {
+  const url = readOptionalString(source, 'url', PREFILL_MAX_URL_LENGTH);
+  if (url === undefined || url === '') return undefined;
+  const safeUrl = sanitizeHttpUrl(url);
+  if (!safeUrl || safeUrl.length > PREFILL_MAX_URL_LENGTH) return null;
+  const parsed = new URL(safeUrl);
+  return parsed.username || parsed.password ? null : safeUrl;
 }
 
 function decodeBase64Url(encoded: string): string | null {
@@ -104,7 +92,7 @@ function decodeBase64Url(encoded: string): string | null {
   try {
     const binary = atob(padded);
     const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    return new TextDecoder().decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
     return null;
   }
@@ -118,7 +106,7 @@ function encodeBase64Url(value: string): string {
 }
 
 function parseStep(value: unknown): PrefillStep | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, ['kind', 'roundLabel', 'date', 'time'])) return null;
+  if (!isRecord(value) || !hasOnlyKeys(value, ['kind', 'roundLabel', 'date', 'time', 'timeZone'])) return null;
   const kind = value.kind;
   if (
     kind !== 'applied' &&
@@ -133,13 +121,18 @@ function parseStep(value: unknown): PrefillStep | null {
   const roundLabel = readOptionalString(value, 'roundLabel', PREFILL_MAX_ROUND_LENGTH);
   const date = readOptionalString(value, 'date', 10);
   const time = readOptionalString(value, 'time', 5);
-  if (roundLabel === null || date === null || time === null) return null;
-  if (date !== undefined && !isCalendarDate(date)) return null;
-  if (time !== undefined && (!date || !isClockTime(time))) return null;
-  if (kind === 'interview' && !roundLabel) return null;
-  if (kind !== 'interview' && roundLabel !== undefined) return null;
-  if ((kind === 'applied' || kind === 'oc') && (date !== undefined || time !== undefined)) {
-    return null;
+  const timeZone = readOptionalString(value, 'timeZone', PREFILL_MAX_SHORT_TEXT_LENGTH);
+  if (roundLabel === null || date === null || time === null || timeZone === null) return null;
+  if (roundLabel !== undefined && (kind !== 'interview' || !roundLabel)) return null;
+  if (timeZone !== undefined && !time) return null;
+  if (time !== undefined && !date) return null;
+  if (date !== undefined) {
+    if (kind === 'applied' || kind === 'oc' || date.startsWith('0000-')) return null;
+    const deadline: Deadline = time === undefined
+      ? { precision: 'date', date }
+      : { precision: 'datetime', date, time, timeZone };
+    // Legacy links without a zone require review in the form before submission.
+    if (timeZone === undefined ? validateDeadlineFormat(deadline) : validateDeadline(deadline)) return null;
   }
 
   return {
@@ -147,12 +140,13 @@ function parseStep(value: unknown): PrefillStep | null {
     ...(roundLabel ? { roundLabel } : {}),
     ...(date ? { date } : {}),
     ...(time ? { time } : {}),
+    ...(timeZone ? { timeZone } : {}),
   };
 }
 
 function parseCreateJob(source: Record<string, unknown>): CreateJobPrefill | null {
   if (!hasOnlyKeys(source, ['mode', 'url', 'company', 'position', 'location', 'salary', 'jd'])) return null;
-  const url = readOptionalString(source, 'url', PREFILL_MAX_URL_LENGTH);
+  const url = readPostingUrl(source);
   const company = readOptionalString(source, 'company', PREFILL_MAX_SHORT_TEXT_LENGTH);
   const position = readOptionalString(source, 'position', PREFILL_MAX_SHORT_TEXT_LENGTH);
   const location = readOptionalString(source, 'location', PREFILL_MAX_SHORT_TEXT_LENGTH);
@@ -168,13 +162,11 @@ function parseCreateJob(source: Record<string, unknown>): CreateJobPrefill | nul
   ) {
     return null;
   }
-  const safeUrl = url ? sanitizeHttpUrl(url) : null;
-  if (url && (!safeUrl || safeUrl.length > PREFILL_MAX_URL_LENGTH)) return null;
-  if (!safeUrl && !(company && position)) return null;
+  if (!url && !(company && position)) return null;
 
   return {
     mode: 'create-job',
-    ...(safeUrl ? { url: safeUrl } : {}),
+    ...(url ? { url } : {}),
     ...(company ? { company } : {}),
     ...(position ? { position } : {}),
     ...(location ? { location } : {}),
@@ -184,17 +176,19 @@ function parseCreateJob(source: Record<string, unknown>): CreateJobPrefill | nul
 }
 
 function parseLogStep(source: Record<string, unknown>): LogStepPrefill | null {
-  if (!hasOnlyKeys(source, ['mode', 'jobId', 'company', 'position', 'step'])) return null;
+  if (!hasOnlyKeys(source, ['mode', 'jobId', 'url', 'company', 'position', 'step'])) return null;
   const jobId = readOptionalString(source, 'jobId', PREFILL_MAX_JOB_ID_LENGTH);
+  const url = readPostingUrl(source);
   const company = readOptionalString(source, 'company', PREFILL_MAX_SHORT_TEXT_LENGTH);
   const position = readOptionalString(source, 'position', PREFILL_MAX_SHORT_TEXT_LENGTH);
   const step = parseStep(source.step);
-  if (jobId === null || company === null || position === null || !step) return null;
-  if (!jobId && !(company && position)) return null;
+  if (jobId === null || jobId === '' || url === null || company === null || position === null || !step) return null;
+  if (!jobId && !url && !company && !position) return null;
 
   return {
     mode: 'log-step',
     ...(jobId ? { jobId } : {}),
+    ...(url ? { url } : {}),
     ...(company ? { company } : {}),
     ...(position ? { position } : {}),
     step,

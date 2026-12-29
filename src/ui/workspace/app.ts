@@ -1,4 +1,4 @@
-import { newId } from '../../domain/index.ts';
+import { matchJob, newId, type Job } from '../../domain/index.ts';
 import {
   type CommandOutcome,
   type JobBoardStore,
@@ -45,7 +45,6 @@ import { createIcon } from '../icons.ts';
 import {
   consumePrefillFromLocation,
   parsePrefillHash,
-  normalizePrefillMatch,
   type CreateJobPrefill,
   type PrefillPayload,
 } from '../prefill.ts';
@@ -154,10 +153,9 @@ export function createJobBoardApp(
 ): JobBoardAppHandle {
   const { container, store } = options;
   const initialHash = typeof window === 'undefined' ? '' : window.location?.hash ?? '';
-  const initialPrefill = parsePrefillHash(initialHash);
-  if (!initialPrefill) consumePrefillFromLocation();
-  let initialPrefillHandled = false;
-  let initialJobsReadSucceeded = false;
+  let pendingPrefill = parsePrefillHash(initialHash);
+  if (!pendingPrefill) consumePrefillFromLocation();
+  let prefillDeferred = false;
   let jobs: JobCardData[] = [];
   let mobileHistoryMode: MobileHistoryMode =
     options.initialMobileHistoryMode ?? 'timeline';
@@ -524,65 +522,106 @@ export function createJobBoardApp(
   chooser.className = 'zj-dialog zj-prefill-chooser';
   chooser.setAttribute('aria-label', '选择登记进展的岗位');
   chooser.addEventListener('keydown', (event) => handleFocusTrapTab(chooser, event));
+  chooser.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    if (chooser.getAttribute('aria-busy') !== 'true') {
+      chooser.close();
+      findAddJobButton()?.focus();
+    }
+  });
 
-  const openPrefilledForm = (prefill: PrefillPayload): void => {
+  const openPrefilledForm = (prefill: PrefillPayload, records: readonly Job[]): void => {
     const trigger = findAddJobButton();
     if (prefill.mode === 'create-job') {
       jobFormDialog.openCreatePrefilled(prefill, trigger, findAddJobButton);
       return;
     }
 
-    const exactMatch = prefill.jobId
-      ? jobs.find((job) => job.id === prefill.jobId)
-      : undefined;
-    const companyKey = normalizePrefillMatch(prefill.company);
-    const positionKey = normalizePrefillMatch(prefill.position);
-    const matches = companyKey && positionKey
-      ? jobs.filter(
-          (job) =>
-            normalizePrefillMatch(job.company) === companyKey &&
-            normalizePrefillMatch(job.position) === positionKey,
-        )
-      : [];
+    const match = matchJob(records, {
+      jobId: prefill.jobId, postingUrl: prefill.url,
+      company: prefill.company, position: prefill.position,
+    });
     const showStep = (target: JobCardData) => {
       const fallback = () => findCardFocusFallback(target.id, 'open-more-menu');
       stepFormDialog.openCreatePrefilled(target, prefill.step, fallback(), fallback);
     };
-    const target = prefill.jobId ? exactMatch : matches.length === 1 ? matches[0] : undefined;
-    if (target) return showStep(target);
+    if (match.kind === 'matched') return showStep(domainJobToCardData(match.candidates[0]!));
 
+    const previous = match.kind === 'ended' && match.candidates.length === 1
+      ? match.candidates[0]?.profile : undefined;
     const createFallback: CreateJobPrefill = {
       mode: 'create-job',
-      company: prefill.company,
-      position: prefill.position,
+      url: prefill.url ?? previous?.postingUrl,
+      company: prefill.company ?? previous?.company,
+      position: prefill.position ?? previous?.position,
     };
     const createJob = () => jobFormDialog.openCreatePrefilled(createFallback, trigger, findAddJobButton, (id) => {
       const created = jobs.find((job) => job.id === id);
       if (created) showStep(created);
     });
-    if (!jobs.length) return createJob();
+    if (!jobs.length && !prefill.jobId) return createJob();
 
     const heading = document.createElement('h2');
-    heading.textContent = matches.length > 1 ? '匹配到多个岗位，请选择' : '未找到指定岗位，请选择';
+    const titles = {
+      ended: '匹配的申请已结束',
+      ambiguous: match.candidates.length > 1 ? '匹配到多个岗位，请选择' : '岗位信息不完整，请核对',
+      conflict: prefill.jobId && !match.candidates.length ? '未找到指定岗位，请选择' : '岗位信息不一致，请核对',
+      none: '未找到匹配岗位，请选择',
+    };
+    heading.textContent = titles[match.kind];
     chooser.replaceChildren(heading);
+    if (match.kind === 'conflict') {
+      const hint = document.createElement('div');
+      hint.className = 'zj-step-context-banner';
+      hint.textContent = ['链接中的岗位', prefill.company, prefill.position, prefill.url, prefill.jobId]
+        .filter(Boolean).join(' · ');
+      chooser.append(hint);
+    }
     const addChoice = (label: string, run: () => void) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'zj-btn';
       btn.textContent = label;
-      btn.addEventListener('click', () => {
-        chooser.close();
-        run();
-      });
+      btn.addEventListener('click', run);
       chooser.append(btn);
       return btn;
     };
-    for (const job of matches.length ? matches : jobs) {
-      const label = [getJobDisplayName(job), job.position, job.location, job.url, job.id].filter(Boolean).join(' · ');
-      addChoice(label, () => showStep(job)).dataset.targetJobId = job.id;
+    const restoreAndReview = async (job: JobCardData) => {
+      chooser.setAttribute('aria-busy', 'true');
+      chooser.querySelectorAll('button').forEach(button => { button.disabled = true; });
+      const saved = await saveResult(job, null);
+      // 已发出的读取可能早于恢复提交，等它结束后再发起新读取。
+      if (activeRefresh) await activeRefresh;
+      chooser.removeAttribute('aria-busy');
+      if (!chooser.open || !chooser.isConnected) return;
+      chooser.close();
+      // 恢复未获确认时只保留待核对的进展，由用户刷新查看，不能重发恢复操作。
+      pendingPrefill = { ...prefill, jobId: job.id };
+      if (!saved.ok) return;
+      await refresh();
+    };
+    const choices = match.candidates.length ? match.candidates.map(domainJobToCardData) : jobs;
+    for (const job of choices) {
+      const label = [job.company, job.position, job.location, job.url, job.id].filter(Boolean).join(' · ');
+      const button = job.result
+        ? addChoice(`恢复跟进 · ${label} · ${getResultLabel(job.result)}`, () => void restoreAndReview(job))
+        : addChoice(label, () => {
+          chooser.close();
+          showStep(job);
+        });
+      button.dataset.targetJobId = job.id;
     }
-    addChoice('新建岗位并继续登记', createJob);
-    addChoice('取消', () => findAddJobButton()?.focus());
+    addChoice('新建岗位并继续登记', () => {
+      chooser.close();
+      createJob();
+    });
+    const onlyEnded = choices.length > 0 && choices.every(job => job.result !== null);
+    const dismiss = addChoice(onlyEnded ? '忽略' : '取消', () => {
+      chooser.close();
+      findAddJobButton()?.focus();
+    });
+    // 打开时按回车不应直接恢复第一份申请。
+    if (choices[0]?.result) dismiss.autofocus = true;
     chooser.showModal();
   };
 
@@ -1098,23 +1137,29 @@ export function createJobBoardApp(
     );
   };
 
-  const tryOpenPrefill = (): void => {
-    if (initialPrefillHandled || !initialPrefill || !initialJobsReadSucceeded) return;
-    if ([jobFormDialog, stepFormDialog, detailDialog, settingsDialog].some(({ dialog }) => dialog.open)) return;
-    openPrefilledForm(initialPrefill);
-    initialPrefillHandled = true;
+  const tryOpenPrefill = (records: readonly Job[]): void => {
+    if (!pendingPrefill) return;
+    prefillDeferred = [jobFormDialog, stepFormDialog, detailDialog, settingsDialog].some(({ dialog }) => dialog.open);
+    if (prefillDeferred) return;
+    openPrefilledForm(pendingPrefill, records);
+    pendingPrefill = null;
     if (window.location?.hash === initialHash) consumePrefillFromLocation();
   };
   for (const { dialog } of [jobFormDialog, stepFormDialog, detailDialog, settingsDialog]) {
-    dialog.addEventListener('close', tryOpenPrefill);
+    dialog.addEventListener('close', () => {
+      if (prefillDeferred) {
+        prefillDeferred = false;
+        void refresh();
+      }
+    });
   }
 
   const readBoard = async (): Promise<boolean> => {
     refreshBtn.disabled = true;
     feedbackBanner.setRefreshing(true);
+    let records: readonly Job[] | undefined;
     try {
       const jobsRes = await store.listJobs();
-      initialJobsReadSucceeded ||= jobsRes.ok;
       loading = false;
 
       if (!jobsRes.ok) {
@@ -1132,6 +1177,7 @@ export function createJobBoardApp(
           else detailDialog.close();
         }
         feedbackBanner.onRefreshAcknowledge('（已重读最新记录，请核对当前状态）');
+        records = jobsRes.value;
       }
       return jobsRes.ok;
     } catch (err) {
@@ -1147,7 +1193,7 @@ export function createJobBoardApp(
       refreshBtn.disabled = false;
       feedbackBanner.setRefreshing(false);
       renderModules();
-      tryOpenPrefill();
+      if (records) tryOpenPrefill(records);
     }
   };
 
@@ -1224,7 +1270,8 @@ export function createJobBoardApp(
       feedbackBanner.destroy();
       jobFormDialog.destroy();
       stepFormDialog.destroy();
-      initialPrefillHandled = true;
+      pendingPrefill = null;
+      prefillDeferred = false;
       chooser.remove();
       detailDialog.destroy();
       settingsDialog.destroy();

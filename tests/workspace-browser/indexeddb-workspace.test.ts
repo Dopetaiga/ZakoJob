@@ -7,6 +7,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { build, preview, type PreviewServer } from 'vite';
+import type { Job } from '../../src/domain/index.ts';
+import { encodePrefill, type PrefillPayload } from '../../src/ui/prefill.ts';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 let outDir: string;
@@ -17,12 +19,34 @@ let baseUrl = '';
 
 async function createIsolatedPage(
   viewport = { width: 1280, height: 860 },
+  timezoneId?: string,
 ): Promise<{ context: Awaited<ReturnType<Browser['newContext']>>; page: Page; errors: string[] }> {
-  const context = await browser.newContext({ viewport, acceptDownloads: true });
+  const context = await browser.newContext({ viewport, timezoneId, acceptDownloads: true });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
   return { context, page, errors };
+}
+
+async function visitPrefill(page: Page, payload: PrefillPayload): Promise<void> {
+  await page.goto('about:blank');
+  await page.goto(`${baseUrl}#prefill=${encodePrefill(payload)}`);
+  await page.getByRole('dialog').waitFor();
+  assert.equal(new URL(page.url()).hash, '');
+}
+
+async function readApplications(page: Page): Promise<Job[]> {
+  return page.evaluate(() => new Promise<Job[]>((resolve, reject) => {
+    const open = indexedDB.open('zakoujob-board');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction('jobs').objectStore('jobs').getAll();
+      read.onsuccess = () => resolve(read.result);
+      read.onerror = () => reject(read.error);
+      db.close();
+    };
+  }));
 }
 
 describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
@@ -46,6 +70,147 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     await browser?.close();
     server?.httpServer?.close();
     if (outDir) await fs.rm(outDir, { recursive: true, force: true });
+  });
+
+  it('上海打开仅链接岗位的海外邀请，重开编辑保留当地时刻，下一场根据历史推算', async (t) => {
+    const { page, context, errors } = await createIsolatedPage(undefined, 'Asia/Shanghai');
+    t.after(() => context.close());
+    const url = 'https://jobs.example.com/roles?id=42';
+    const dialog = page.getByRole('dialog');
+    await visitPrefill(page, { mode: 'create-job', url });
+    await dialog.getByRole('button', { name: '添加' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    const original = await readApplications(page);
+    const when = { date: '2027-03-12', time: '10:00', timeZone: 'America/Los_Angeles' };
+    await visitPrefill(page, { mode: 'log-step', url, step: { kind: 'interview', ...when } });
+    assert.equal(await dialog.getByLabel('面试轮次').inputValue(), '一面');
+    assert.equal(await dialog.getByLabel('时间（可选）').inputValue(), '10:00');
+    assert.equal(await dialog.getByLabel('时区').inputValue(), when.timeZone);
+    await dialog.getByLabel('面试轮次').selectOption('二面');
+    assert.deepEqual(await readApplications(page), original);
+    await dialog.getByRole('button', { name: '登记' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.reload();
+    await page.getByRole('button', { name: /编辑二面/ }).click();
+    const [saved] = await readApplications(page);
+    assert.equal(saved!.id, original[0]!.id);
+    assert.deepEqual(saved!.flow, [{
+      id: saved!.flow[0]!.id, kind: 'interview', round: '二面', status: 'pending',
+      scheduledAt: { precision: 'datetime', ...when },
+    }]);
+    assert.equal(await dialog.getByLabel('时间（可选）').inputValue(), '10:00');
+    assert.equal(await dialog.getByLabel('时区').inputValue(), when.timeZone);
+    await dialog.getByLabel('日期（可选）').fill('2027-03-15');
+    await dialog.getByRole('button', { name: '保存修改' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await visitPrefill(page, { mode: 'log-step', url, step: { kind: 'interview', date: '2027-04-01' } });
+    assert.equal(await dialog.getByLabel('面试轮次').inputValue(), '三面');
+    assert.equal(await dialog.getByLabel('时区').isVisible(), false);
+    await dialog.getByRole('button', { name: '登记' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.reload();
+    const [updated] = await readApplications(page);
+    assert.deepEqual(updated!.flow, [
+      { ...saved!.flow[0], scheduledAt: { precision: 'datetime', ...when, date: '2027-03-15' } },
+      { id: updated!.flow[1]!.id, kind: 'interview', round: '三面', status: 'pending',
+        scheduledAt: { precision: 'date', date: '2027-04-01' } },
+    ]);
+    assert.equal(updated!.version, 4);
+    assert.deepEqual(errors, []);
+  });
+
+  it('纽约设备核对无时区旧链接，非法时区与纯日期附时区不落库', async (t) => {
+    const { page, context, errors } = await createIsolatedPage({ width: 320, height: 700 }, 'America/New_York');
+    t.after(() => context.close());
+    const url = 'https://jobs.example.com/role/7';
+    const dialog = page.getByRole('dialog');
+    const step = { kind: 'written_offer', date: '2027-01-11', time: '17:30' } as const;
+    await visitPrefill(page, { mode: 'log-step', url, step });
+    assert.equal(await dialog.getByLabel('招聘链接').inputValue(), url);
+    assert.deepEqual(await readApplications(page), []);
+    await dialog.getByRole('button', { name: '添加' }).click();
+    await dialog.getByText(/链接未注明时区/).waitFor();
+    assert.equal(await dialog.getByLabel('时区').inputValue(), 'America/New_York');
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await dialog.getByLabel('时区').fill('Mars/Olympus');
+    await dialog.getByRole('button', { name: '登记' }).click();
+    await dialog.getByRole('alert').waitFor();
+    assert.equal((await readApplications(page))[0]!.version, 1);
+    await dialog.getByLabel('时区').fill('Asia/Tokyo');
+    await dialog.getByRole('button', { name: '登记' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.reload();
+    await page.getByRole('button', { name: /编辑书面 Offer/ }).click();
+    assert.equal(await dialog.getByLabel('时区').inputValue(), 'Asia/Tokyo');
+    const persisted = await readApplications(page);
+    assert.deepEqual(persisted[0]!.flow[0], {
+      id: persisted[0]!.flow[0]!.id, kind: 'offer',
+      replyDeadline: { precision: 'datetime', date: step.date, time: step.time, timeZone: 'Asia/Tokyo' },
+    });
+    for (const invalid of [{ ...step, timeZone: '+08:00' }, { ...step, time: undefined, timeZone: 'UTC' }]) {
+      const json = JSON.stringify({ mode: 'log-step', url, step: invalid });
+      await page.goto('about:blank');
+      await page.goto(`${baseUrl}#prefill=${Buffer.from(json).toString('base64url')}`);
+      await page.locator('.zj-mobile-card').waitFor();
+      assert.equal(new URL(page.url()).hash, '');
+      assert.equal(await dialog.count(), 0);
+      assert.deepEqual(await readApplications(page), persisted);
+    }
+    assert.deepEqual(errors, []);
+  });
+
+  it('已结束申请可忽略或独立建档，取消第二步保留空流程，歧义选择不提前保存', async (t) => {
+    const { page, context, errors } = await createIsolatedPage({ width: 320, height: 720 });
+    t.after(() => context.close());
+    const profile = { company: '虚构青禾', position: '开发' };
+    const dialog = page.getByRole('dialog');
+    const payload = { mode: 'log-step', ...profile, step: { kind: 'interview', roundLabel: '技术面' } } as const;
+    await visitPrefill(page, { mode: 'create-job', ...profile });
+    await dialog.getByRole('button', { name: '添加' }).click();
+    await page.getByRole('button', { name: /^已挂 ·/ }).click();
+    await page.locator('[data-action="undo-result"]').waitFor();
+    const [ended] = await readApplications(page);
+    await visitPrefill(page, payload);
+    await dialog.getByRole('button', { name: /恢复跟进/ }).waitFor();
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await dialog.getByRole('button', { name: '忽略' }).click();
+    assert.deepEqual(await readApplications(page), [ended]);
+    await visitPrefill(page, { ...payload, jobId: ended!.id });
+    await dialog.getByRole('button', { name: '新建岗位并继续登记' }).click();
+    assert.deepEqual(await readApplications(page), [ended]);
+    await dialog.getByRole('button', { name: '添加' }).click();
+    assert.equal(await dialog.getByLabel('自定义轮次', { exact: true }).inputValue(), '技术面');
+    await dialog.getByRole('button', { name: '取消' }).click();
+    const jobs = await readApplications(page);
+    const active = jobs.find(job => job.id !== ended!.id)!;
+    assert.equal(jobs.length, 2);
+    assert.deepEqual(jobs.find(job => job.id === ended!.id), ended);
+    assert.equal(active.version, 1);
+    assert.deepEqual(active.flow, []);
+    await visitPrefill(page, payload);
+    await dialog.getByRole('button', { name: '登记' }).waitFor();
+    await page.keyboard.press('Escape');
+    await visitPrefill(page, { mode: 'create-job', ...profile });
+    await dialog.getByRole('button', { name: '添加' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    const before = await readApplications(page);
+    await visitPrefill(page, { ...payload, jobId: active.id, position: '产品经理' });
+    await dialog.getByText('岗位信息不一致，请核对').waitFor();
+    assert.equal(await dialog.locator('[data-target-job-id]').count(), 1);
+    await page.keyboard.press('Escape');
+    await visitPrefill(page, { ...payload, jobId: 'missing' });
+    await dialog.getByText('未找到指定岗位，请选择').waitFor();
+    await page.keyboard.press('Escape');
+    await visitPrefill(page, payload);
+    assert.equal(await dialog.locator('[data-target-job-id]').count(), 2);
+    await dialog.locator(`[data-target-job-id="${active.id}"]`).click();
+    assert.deepEqual(await readApplications(page), before);
+    await dialog.getByRole('button', { name: '登记' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    const after = await readApplications(page);
+    assert.deepEqual(after.filter(job => job.id !== active.id), before.filter(job => job.id !== active.id));
+    assert.equal(after.find(job => job.id === active.id)!.version, 2);
+    assert.deepEqual(errors, []);
   });
 
   it('完整用户流程：空板起步、建档加星补资料、二面时间与已面视觉、改旧/撤回、结果与恢复、固定布局、备份导入导出', async () => {

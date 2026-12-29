@@ -1518,6 +1518,11 @@
   font-weight: var(--zj-font-semibold);
 }
 
+.zj-dialog-step .zj-dialog-heading h2,
+.zj-dialog-step .zj-step-context-banner {
+  overflow-wrap: anywhere;
+}
+
 .zj-about-block {
   margin-top: 16px;
   padding-top: 14px;
