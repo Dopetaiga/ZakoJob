@@ -263,7 +263,10 @@ test('重复触发、回包丢失和原件转发只保留原进展，证据不�
   const next = { ...existing, step: { ...step, scheduledAt: friday }, nodeId: 'another-session' };
   const added = await submit(next);
   assert.equal(added.job.version, 2);
-  assert.deepEqual(added.job.flow, [...initial.flow, { ...next.step, id: next.nodeId, status: 'pending' }]);
+  assert.deepEqual(added.job.flow, [
+    { ...initial.flow[0], status: 'done', passedBy: { nodeId: next.nodeId, previousStatus: 'pending' } },
+    { ...next.step, id: next.nodeId, status: 'pending' },
+  ]);
   const retry = await submit(next);
   assert.equal(retry.status, 'alreadyRecorded');
   assert.equal(retry.nodeId, next.nodeId);
@@ -423,7 +426,8 @@ test('同名待面试且原安排相同，无法区分改期对象时返回候�
   await ownerCommand({ kind: 'create-job', jobId, input: { company: '示例四', position: '运营' } });
   const step = { kind: 'interview', round: '技术面', scheduledAt: wednesday };
   await ownerCommand({ kind: 'log-step', jobId, expectedVersion: 1, nodeId: 'one', step });
-  const before = await ownerCommand({ kind: 'log-step', jobId, expectedVersion: 2, nodeId: 'two', step });
+  const before = await ownerCommand({ kind: 'log-step', jobId, expectedVersion: 2, nodeId: 'two',
+    step: { ...step, sameRound: true } });
   const result = await submit({ kind: 'reschedule_step', jobId, expectedVersion: 3,
     nodeId: 'one', previous: wednesday, when: friday }, 409);
   assert.equal(result.reason, 'ambiguousStep');

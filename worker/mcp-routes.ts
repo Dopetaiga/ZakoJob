@@ -1,6 +1,7 @@
 import { guardAgent, guardOwner } from './routes.ts';
 import { runAgentTool } from './agent-service.ts';
 import { handleMcpRequest } from './mcp.ts';
+import { readConnection } from './invitation-credentials.ts';
 
 export type SiteEnv = WorkerEnv & { SITES_MCP_ENABLED?: string };
 
@@ -14,5 +15,6 @@ export function routeMcpRequest(request: Request, env: SiteEnv) {
   const denied = path === '/mcp'
     ? guardOwner(request, env.OWNER_USER_ID?.trim() ? env.OWNER_USER_ID : undefined)
     : guardAgent(request, env.OWNER_USER_ID, env.AGENT_API_TOKEN);
-  return denied ?? handleMcpRequest(request, (name, args) => runAgentTool(env.DB, name, args));
+  return denied ?? handleMcpRequest(request, (name, args) =>
+    runAgentTool(env.DB, name, args, readConnection(request, env.OWNER_USER_ID!, env.AGENT_API_TOKEN)));
 }
