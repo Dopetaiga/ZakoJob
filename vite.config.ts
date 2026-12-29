@@ -7,6 +7,8 @@ export default defineConfig(({ isSsrBuild }) => ({
   base: "./",
   server: localAddress,
   preview: localAddress,
+  // Sites loads the Worker as one module without a node_modules directory.
+  ssr: { noExternal: true },
   build: {
     target: "es2022",
     rollupOptions: isSsrBuild
