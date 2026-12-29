@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createBoardInstance, type BoardInstance } from './helpers.ts';
 import type { Job } from '../../src/domain/index.ts';
@@ -365,4 +366,39 @@ test('笔试与 Offer 可从待定补期限，历史日程保留精度，完成�
   for (const bad of ['kind=exam', 'fromDate=2027-02-30', 'fromDate=2027-02-02&toDate=2027-02-01', 'activeOnly=1', 'kind=all&kind=deadline']) {
     assert.equal((await agentFetch(enabled, '/api/agent/schedule?' + bad)).status, 400);
   }
+});
+
+test('邮件剧本的 HTTP 示例逐条在隔离空板执行，回读两份申请和原始时区', async t => {
+  const site = await createBoardInstance({ name: 'agent-doc', ownerId: 'owner-doc', agentToken: TOKEN });
+  t.after(() => site.close());
+  const guide = readFileSync(new URL('../../docs/agent-mail-sync.md', import.meta.url), 'utf8').replaceAll('\r', '');
+  const examples = guide.match(/```http\n([\s\S]*?)\n```/);
+  assert.ok(examples);
+  const results = [];
+  for (const example of examples[1].split('\n\n')) {
+    const [line, body] = example.split('\n');
+    const [method, path] = line.split(' ');
+    const response = await agentFetch(site, path, { method, body, headers: { 'Content-Type': 'application/json' } });
+    if (path.endsWith('/health')) {
+      assert.equal(response.status, 204);
+      continue;
+    }
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.status, 'confirmed');
+    results.push(result);
+  }
+  assert.equal(results.length, 8);
+  const [created, filled, logged, moved, first, list, detail, schedule] = results;
+  assert.deepEqual([created, filled, logged, moved, first].map(row => row.job.version), [1, 2, 3, 4, 1]);
+  assert.deepEqual(list.jobs, [moved.job, first.job]);
+  assert.deepEqual(detail.job, moved.job);
+  assert.deepEqual(detail.job.flow, [
+    { id: 'demo-interview', kind: 'interview', round: '一面', status: 'pending', scheduledAt: friday },
+  ]);
+  assert.deepEqual(schedule.schedule.map(({ jobId, nodeId, when }: { jobId: string; nodeId: string; when: unknown }) =>
+    [jobId, nodeId, when]), [
+    ['demo-job', 'demo-interview', friday],
+    ['demo-new', 'demo-exam', { precision: 'date', date: '2027-01-09' }],
+  ]);
 });
