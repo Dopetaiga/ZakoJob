@@ -1,6 +1,6 @@
 import type { Deadline, InterviewNode, Job } from './types.ts';
 import type {
-  InvitationDetail, InvitationFields, InvitationMessage, InvitationSource, InvitationTarget,
+  InvitationDetail, InvitationFields, InvitationFieldsPatch, InvitationMessage, InvitationSource, InvitationTarget,
 } from './invitations.ts';
 import type { NormalizedInvitation } from './invitation-input.ts';
 import { sameInterviewTime } from './invitation-entry.ts';
@@ -24,7 +24,7 @@ function sentTime(message: InvitationMessage): number {
   return message.sentAt ? Date.parse(message.sentAt) : -Infinity;
 }
 
-function hasConflictingEdit(detail: InvitationDetail, patch: InvitationFields): boolean {
+function hasConflictingEdit(detail: InvitationDetail, patch: InvitationFieldsPatch): boolean {
   for (const key of Object.keys(patch) as (keyof InvitationFields)[]) {
     if (detail.sources[key] === 'manual' && detail.fields[key] !== patch[key]) return true;
   }
@@ -43,7 +43,7 @@ export function updateInvitationDetail(
   const patch = input?.fields;
   const message = input?.message;
   const agent = source === 'agent';
-  if (agent && original && patch && hasConflictingEdit(original, patch as InvitationFields)) {
+  if (agent && original && patch && hasConflictingEdit(original, patch)) {
     return { ok: false, message: '通知与手动更正的邀请资料冲突，请核对。' };
   }
   if (keepEntry && (original?.entryStatus !== 'active' || !original.fields.entryUrl ||
@@ -58,10 +58,6 @@ export function updateInvitationDetail(
   const sources = { ...original?.sources };
   const messages = [...(original?.messages ?? [])];
   if (message) {
-    if (agent && messages.some(saved => saved.sender === message.sender && saved.subject === message.subject &&
-        sentTime(saved) === sentTime(message) && saved.text === message.text)) {
-      return { ok: false, message: '来信可能已保存，请核对来源标识。' };
-    }
     messages.push(message);
     messages.sort((a, b) => sentTime(b) - sentTime(a));
   }

@@ -89,6 +89,8 @@ export interface InvitationEvent extends InvitationTarget {
   fields: InvitationPartStatus;
   message: InvitationPartStatus;
   fingerprint?: string;
+  /** 同一场次换标识重发时只比对摘要，写入无需读取已有原文。 */
+  messageFingerprint?: string;
 }
 
 /** 仅从已验证的服务端上下文传入，凭据不出现在邀请命令或回执中。 */
