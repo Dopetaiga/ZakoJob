@@ -1,4 +1,5 @@
 import { newId, projectDeadline } from '../../domain/index.ts';
+import type { InvitationInput } from '../../data/contract.ts';
 import {
   buildDeadlineFromInputs,
   deadlineToStepTime,
@@ -15,6 +16,8 @@ import { createIcon } from '../icons.ts';
 import { handleFocusTrapTab } from '../focus.ts';
 import type { PrefillStep } from '../prefill.ts';
 import type { AddStepInput, JobCardData, JobStep } from '../types.ts';
+import { createStepInvitation, type StepInvitationOptions } from './step-invitation.ts';
+import { checkField } from './invitation-editor.ts';
 
 export interface StepWithdrawPayload {
   jobId: string;
@@ -23,6 +26,7 @@ export interface StepWithdrawPayload {
 }
 
 export interface CreateStepFormDialogOptions {
+  invitations?: StepInvitationOptions;
   onRemoveLatestStep?: (
     payload: StepWithdrawPayload,
   ) => Promise<boolean> | boolean;
@@ -35,7 +39,9 @@ export interface StepFormSubmitPayload {
   /** 新增时生成，编辑时取自原节点，整次编辑保持不变。 */
   nodeId: string;
   step: AddStepInput;
-  preservePass?: boolean;
+  preserveStatus?: boolean;
+  invitation?: InvitationInput;
+  keepEntry?: boolean;
 }
 
 export interface StepFormDialogHandle {
@@ -138,12 +144,7 @@ export function createStepFormDialog(
   roundSelect.append(customOpt);
   roundSelect.required = true;
   const roundField = makeField('轮次', roundSelect, '面试轮次');
-  const sameRound = document.createElement('input');
-  sameRound.type = 'checkbox';
-  sameRound.name = 'sameRound';
-  const sameRoundField = document.createElement('label');
-  sameRoundField.className = 'zj-invitation-check';
-  sameRoundField.append(sameRound, '同轮加试');
+  const { input: sameRound, row: sameRoundField } = checkField('同轮加试', 'sameRound');
 
   const customRoundInput = document.createElement('input');
   customRoundInput.className = 'zj-form-input';
@@ -248,6 +249,9 @@ export function createStepFormDialog(
   submitBtn.className = 'zj-btn zj-btn-primary';
   submitBtn.textContent = '登记';
   actions.append(withdrawBtn, cancelBtn, submitBtn);
+  const invitation = dialogOptions?.invitations
+    ? createStepInvitation(dialogOptions.invitations, dialog, form, msg => showError(msg))
+    : null;
 
   form.append(
     heading,
@@ -262,6 +266,7 @@ export function createStepFormDialog(
     zoneField,
     timePreview,
     timeClearRow,
+    ...(invitation ? [invitation.section] : []),
     errorEl,
     actions,
   );
@@ -278,6 +283,7 @@ export function createStepFormDialog(
   let lastFallbackFocus: (() => HTMLElement | null) | null = null;
   let submitting = false;
   let hasTimeError = false;
+  let originalStatus = '';
 
   const readTime = () => buildDeadlineFromInputs(dateInput.value, clockInput.value, zoneInput.value.trim());
 
@@ -322,6 +328,10 @@ export function createStepFormDialog(
     zoneField.hidden = !hasTime || !clockInput.value;
     updateTimePreview();
     timeClearRow.hidden = !hasTime;
+    if (invitation) {
+      const parsed = readTime();
+      invitation.sync(isInterview && editableForm, parsed.ok ? parsed.value : undefined);
+    }
     submitBtn.hidden = !editableForm;
     withdrawBtn.hidden =
       mode !== 'edit' || !boundIsLatest || !dialogOptions?.onRemoveLatestStep;
@@ -333,6 +343,7 @@ export function createStepFormDialog(
     activeAction: 'submit' | 'withdraw' = 'submit',
   ): void => {
     submitting = busy;
+    if (invitation) invitation.section.inert = busy;
     if (busy && (document.activeElement === submitBtn || document.activeElement === withdrawBtn)) {
       dialog.focus({ preventScroll: true });
     }
@@ -364,6 +375,7 @@ export function createStepFormDialog(
   };
 
   const close = (): void => {
+    invitation?.reset();
     if (dialog.open) dialog.close();
     setSubmitting(false);
     const target =
@@ -388,7 +400,7 @@ export function createStepFormDialog(
   });
   dialog.addEventListener('cancel', (e) => {
     e.preventDefault();
-    if (!submitting) close();
+    if (!submitting && !invitation?.back()) close();
   });
 
   form.addEventListener('submit', async (e) => {
@@ -442,6 +454,7 @@ export function createStepFormDialog(
       };
     }
 
+    if (invitation && !invitation.canSubmit()) return;
     setSubmitting(true);
     try {
       const ok = await onSubmit({
@@ -450,12 +463,13 @@ export function createStepFormDialog(
         expectedVersion: boundExpectedVersion,
         nodeId: boundNodeId,
         step,
-        preservePass: mode === 'edit' && kind === 'interview' && interviewStatusSelect.value === 'inferred',
+        preserveStatus: mode === 'edit' && kind === 'interview' && interviewStatusSelect.value === originalStatus,
+        ...invitation?.readDraft(),
       });
       if (ok) close();
       else setSubmitting(false);
-    } catch (err) {
-      showError(err instanceof Error ? err.message : '保存失败，请重试。');
+    } catch {
+      showError('未确认是否保存，请刷新查看。');
       setSubmitting(false);
     }
   });
@@ -474,8 +488,8 @@ export function createStepFormDialog(
       });
       if (ok) close();
       else setSubmitting(false);
-    } catch (err) {
-      showError(err instanceof Error ? err.message : '撤回失败，请重试。');
+    } catch {
+      showError('未确认是否撤回，请刷新查看。');
       setSubmitting(false);
     }
   });
@@ -500,6 +514,7 @@ export function createStepFormDialog(
       lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       kindSelect.value = 'interview';
+      invitation?.reset(job.id);
       sameRound.checked = false;
       selectRound(inferNextInterviewRound(job.steps));
       zoneInput.value = getLocalTimeZone() ?? '';
@@ -524,6 +539,7 @@ export function createStepFormDialog(
       lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       kindSelect.value = prefill.kind;
+      invitation?.reset(job.id);
       sameRound.checked = prefill.sameRound === true;
       selectRound(prefill.roundLabel ?? inferNextInterviewRound(job.steps));
       zoneInput.value = prefill.timeZone ?? getLocalTimeZone() ?? '';
@@ -555,6 +571,7 @@ export function createStepFormDialog(
       lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       kindSelect.value = targetStep.kind;
+      invitation?.reset(job.id, targetStep);
       withdrawBtn.textContent = `撤回末步（${boundStepPrimary}）`;
       titleEl.textContent = boundEditable
         ? `更正环节 · ${getJobDisplayName(job)}`
@@ -579,6 +596,7 @@ export function createStepFormDialog(
         sameRound.checked = Boolean(targetStep.sameRound);
         inferred.hidden = !targetStep.passedBy;
         interviewStatusSelect.value = targetStep.passedBy ? inferred.value : targetStep.status;
+        originalStatus = interviewStatusSelect.value;
       } else if (targetStep.kind === 'assessment') {
         assessmentStatusSelect.value = String(targetStep.completed);
       }
@@ -593,6 +611,7 @@ export function createStepFormDialog(
     showError,
     close,
     destroy() {
+      invitation?.reset();
       dialog.remove();
     },
   };
