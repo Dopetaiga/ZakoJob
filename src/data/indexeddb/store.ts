@@ -12,7 +12,7 @@
  * - 导入在一次读写事务内完成空板断言、岗位插入与偏好替换；任一步失败整体回滚。
  */
 
-import type { Job, JobId } from '../../domain/index.ts';
+import type { FlowNodeId, Job, JobId } from '../../domain/index.ts';
 import {
   defaultBoardPreferences,
   type BackupIssue,
@@ -21,6 +21,8 @@ import {
   type CommandOutcome,
   type ExportOutcome,
   type ImportOutcome,
+  type InvitationDetail,
+  type InvitationState,
   type JobBoardStore,
   type JobCommand,
   type PreferencesOutcome,
@@ -29,7 +31,10 @@ import {
   type StorageReadFailure,
 } from '../contract.ts';
 import { decodeBackup, encodeBackup } from '../backup.ts';
-import { BOARD_DATABASE_NAME, JOBS_STORE, PREFERENCES_STORE, openDatabase, promisifyRequest } from './database.ts';
+import {
+  BOARD_DATABASE_NAME, DETAILS_STORE, JOBS_STORE, PREFERENCES_STORE, STATES_STORE,
+  openDatabase, promisifyRequest,
+} from './database.ts';
 import { validatePreferencesPatch } from '../preferences.ts';
 import {
   commandValidationFailure,
@@ -128,6 +133,26 @@ export async function createIndexedDbJobBoard(
         return { ok: true, value: job };
       } catch (error) {
         return { ok: false, failure: readFailureFrom(error) };
+      }
+    },
+
+    async listInvitationStates(): Promise<ReadResult<readonly InvitationState[]>> {
+      try {
+        const states = await runTransaction([STATES_STORE], 'readonly', tx =>
+          promisifyRequest(tx.objectStore(STATES_STORE).getAll() as IDBRequest<InvitationState[]>));
+        return { ok: true, value: states };
+      } catch {
+        return { ok: false, failure: unavailable('无法读取邀请状态，请刷新重试。') };
+      }
+    },
+
+    async getInvitation(jobId: JobId, nodeId: FlowNodeId): Promise<ReadResult<InvitationDetail | null>> {
+      try {
+        const detail = await runTransaction([DETAILS_STORE], 'readonly', tx =>
+          promisifyRequest(tx.objectStore(DETAILS_STORE).get([jobId, nodeId]) as IDBRequest<InvitationDetail | undefined>));
+        return { ok: true, value: detail ?? null };
+      } catch {
+        return { ok: false, failure: unavailable('无法读取此场邀请，请重试。') };
       }
     },
 
