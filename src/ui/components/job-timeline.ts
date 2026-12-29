@@ -10,6 +10,7 @@ import {
 import { createIcon } from '../icons.ts';
 import type { JobBoardCallbacks, JobCardData } from '../types.ts';
 import { setTimeText } from './time-text.ts';
+import { createStepInvitationButton } from './invitation-button.ts';
 
 export interface TimelineScrollState {
   offsetFromEndPx: number;
@@ -42,6 +43,7 @@ export function createJobTimeline(
   wrap.className = 'zj-timeline-wrap';
   wrap.tabIndex = 0;
   wrap.setAttribute('role', 'region');
+  wrap.setAttribute('aria-description', '按登记顺序排列，最后一项是当前进展，此前为历史进展。');
   wrap.setAttribute('aria-label', `${displayName}进展时间线`);
 
   const ol = document.createElement('ol');
@@ -61,6 +63,7 @@ export function createJobTimeline(
     if (tone === 'offer') li.classList.add('is-offer');
     if (latestStep && step.id === latestStep.id) {
       li.dataset.current = 'true';
+      li.setAttribute('aria-current', 'step');
     }
 
     const dot = document.createElement('span');
@@ -113,6 +116,8 @@ export function createJobTimeline(
       if (timeEl) li.append(timeEl);
     }
 
+    const invitation = createStepInvitationButton(job, step, callbacks);
+    if (invitation) li.append(invitation);
     ol.append(li);
   }
 
