@@ -73,6 +73,10 @@ export interface InterviewNode {
   id: FlowNodeId;
   round: string;
   status: InterviewStatus;
+  /** 只有明确的同轮加试才保存 true，轮次名称不决定是否晋级。 */
+  sameRound?: boolean;
+  /** 由下一场登记产生。保留兼容状态 done，撤回时按原状态恢复。 */
+  passedBy?: { nodeId: FlowNodeId; previousStatus: InterviewStatus };
   /** 可选安排时间，支持只含日期或精确到时刻。 */
   scheduledAt?: Deadline;
 }
