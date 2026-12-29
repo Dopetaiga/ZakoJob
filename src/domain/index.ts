@@ -36,7 +36,8 @@ export { getLatestFlowNode, inferNextInterviewRound, isFollowingUp, orderJobList
 export { matchJob, type JobMatch, type JobMatchHint } from './match-job.ts';
 export { listJobSchedule, type JobScheduleEntry, type JobScheduleFilter } from './schedule.ts';
 export { newId, type IdFactory } from './ids.ts';
-export { validateDeadline, validateDeadlineFormat } from './deadline.ts';
+export { isValidIanaTimeZone, validateDeadline, validateDeadlineFormat } from './deadline.ts';
+export { projectDeadline } from './project-deadline.ts';
 
 export type {
   ApplicationOutcome,
