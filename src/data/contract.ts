@@ -124,7 +124,7 @@ export type PreferencesOutcome =
 export type LogStepPayload =
   | { kind: 'applied' }
   | { kind: 'assessment'; deadline?: Deadline }
-  | { kind: 'interview'; round: string; scheduledAt?: Deadline }
+  | { kind: 'interview'; round: string; scheduledAt?: Deadline; sameRound?: boolean }
   | { kind: 'oc' }
   | { kind: 'offer'; replyDeadline?: Deadline };
 

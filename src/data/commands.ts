@@ -102,6 +102,10 @@ function checkLogStepPayload(step: unknown): string | null {
   if (!isPlainObject(step)) {
     return '环节负载必须是对象。';
   }
+  if ('passedBy' in step || 'status' in step) return '新增环节不能指定状态或晋级依据。';
+  if (step.sameRound !== undefined && (step.kind !== 'interview' || typeof step.sameRound !== 'boolean')) {
+    return '同轮加试仅适用于面试，必须是布尔值。';
+  }
   switch (step.kind) {
     case 'applied':
     case 'oc':
@@ -133,6 +137,10 @@ function checkLogStepPayload(step: unknown): string | null {
 function checkStepPatch(targetKind: unknown, patch: unknown): string | null {
   if (!isPlainObject(patch)) {
     return '环节补丁必须是对象。';
+  }
+  if ('passedBy' in patch) return '不能直接更正晋级依据。';
+  if (patch.sameRound !== undefined && (targetKind !== 'interview' || typeof patch.sameRound !== 'boolean')) {
+    return '同轮加试仅适用于面试，必须是布尔值。';
   }
   if (targetKind === 'assessment') {
     if (patch.completed !== undefined && typeof patch.completed !== 'boolean') {
@@ -274,14 +282,7 @@ function dispatchLogStep(
         options,
       );
     case 'interview':
-      return logInterviewStep(
-        job,
-        command.expectedVersion,
-        step.scheduledAt
-          ? { round: step.round, scheduledAt: step.scheduledAt }
-          : { round: step.round },
-        options,
-      );
+      return logInterviewStep(job, command.expectedVersion, step, options);
     case 'oc':
       return logOcStep(job, command.expectedVersion, options);
     case 'offer':
