@@ -34,7 +34,10 @@ const step = {
   oneOf: [
     object({ kind: { enum: ['applied', 'oc'] } }, ['kind']),
     object({ kind: { const: 'assessment' }, deadline }, ['kind']),
-    object({ kind: { const: 'interview' }, round: text, scheduledAt: deadline }, ['kind']),
+    object({
+      kind: { const: 'interview' }, round: text, scheduledAt: deadline,
+      sameRound: { type: 'boolean', description: '仅明确同轮加试时传 true，保留上一场状态。' },
+    }, ['kind']),
     object({ kind: { const: 'offer' }, replyDeadline: deadline }, ['kind']),
   ],
 };
@@ -59,6 +62,7 @@ export const agentTools = [
     ...target, patch: profile,
   }, ['jobId', 'expectedVersion', 'patch']), false),
   tool('record_progress', '登记一条新进展。已有岗位须带已读版本。未注明面试轮次时省略 round。'
+    + '确认新场次会同步上一面通过。同轮加试传 sameRound: true，重发、改期或意图不清时不追加。'
     + '仅获准在无匹配时建档才传 createIfMissing 和稳定的 newJobId。' + sourceTimeRules
     + '日期已知但时区不明时可提供省略 step.timeZone 的人工预填链接，提醒用户核对来源时区。', object({
     ...target, ...clues, nodeId: { ...text, description: '来源事件派生的稳定 ID，重试时沿用。' },

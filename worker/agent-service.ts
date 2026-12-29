@@ -126,7 +126,8 @@ function checkEvent(jobs: Job[], target: Job | undefined, { nodeId, step }: Prog
   if (!owners.length) return null;
   const node = target?.flow.find(node => node.id === nodeId);
   if (owners.length === 1 && target && node && node.kind === step.kind &&
-      (step.kind !== 'interview' || !step.round || (node.kind === 'interview' && node.round === step.round.trim())) &&
+      (step.kind !== 'interview' || (node.kind === 'interview' && Boolean(node.sameRound) === Boolean(step.sameRound) &&
+        (!step.round || node.round === step.round.trim()))) &&
       sameTime(getTime(node), getTime(step))) {
     return recorded(target, nodeId);
   }
@@ -148,7 +149,8 @@ function checkForward(job: Job, step: AgentStep): Result | null {
   if (!possible.length) return null;
   const [node] = possible;
   if (possible.length === 1 && when?.precision === 'datetime' && sameTime(getTime(node), when) &&
-      (step.kind !== 'interview' || (node.kind === 'interview' && step.round?.trim() === node.round))) {
+      (step.kind !== 'interview' || (node.kind === 'interview' && step.round?.trim() === node.round &&
+        Boolean(node.sameRound) === Boolean(step.sameRound)))) {
     return recorded(job, node.id);
   }
   return review('possibleDuplicate', [job], { nodeIds: possible.map(node => node.id) });
