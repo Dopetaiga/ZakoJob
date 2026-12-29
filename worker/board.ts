@@ -140,6 +140,9 @@ export async function saveAgentJob(
   db: D1Database, job: Job, previous: Job | null, snapshot?: readonly Job[], options?: AgentWriteOptions,
 ): Promise<boolean> {
   if (job.version !== (previous?.version ?? 0) + 1 || (previous && job.id !== previous.id)) return false;
+  if (options?.confirmation && options.fingerprint && options.fingerprint !== options.confirmation.fingerprint) {
+    return false;
+  }
   const command = options?.command ?? findReschedule(job, previous);
   const guard = agentWriteGuard(db, options);
   const save = prepareJobWrite(db, job, previous, command, snapshot, guard);
