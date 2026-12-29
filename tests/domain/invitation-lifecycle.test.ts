@@ -259,3 +259,40 @@ it('授权、版本、目标或事实不一致不确认，改期不能只换入�
   const ambiguousClock = { ...time, time: '01:30', date: '2031-11-02' };
   assert.ok(!submit(state, edit(state.job, ambiguousClock, { eventId: 'dst', fields: { location: '大厅' } }), agent).ok);
 });
+
+it('来信有两个可能的入口时可保存原文并停用旧地址，不能同时声明无冲突沿用', () => {
+  const state = registered();
+  const input = { eventId: 'two-entries', message: {
+    ...mail, text: '面试入口：' + url + '\n另一会议链接：' + newUrl,
+  } };
+  assert.ok(!submit(state, edit(state.job, next, input, true), agent).ok);
+  const moved = commit(state, edit(state.job, next, input), agent);
+  assert.equal(moved.detail?.messages.length, 2);
+  assert.equal(moved.detail?.entryStatus, 'review');
+  assert.equal(getInvitationEntry(moved.job, moved.detail!), null);
+});
+
+it('建档与场次同次提交保留 v1，明确的不同轮次不与未定时间的历史场次合并', () => {
+  const command = log(empty, invitation);
+  const saved = dispatchJobCommand(empty, command);
+  assert.ok(saved.ok);
+  const first = applyInvitationChange({
+    previous: null, job: { ...saved.job, version: 1 }, command, agent, detail: null, events: [],
+  });
+  assert.ok(first.ok && first.detail);
+  assert.equal(first.job.version, 1);
+  const other: Snapshot = {
+    ...initial, job: { ...empty, flow: [{ kind: 'interview', id: 'other', round: '初面', status: 'done' }] },
+  };
+  const registered = commit(other, command, agent);
+  assert.equal(registered.job.flow.length, 2);
+  assert.equal(registered.detail?.nodeId, target.nodeId);
+});
+
+it('已有安排处于夏令时回拨重叠区间时，助手不能据此改期', () => {
+  const repeatedTime = { ...time, time: '01:30', date: '2031-11-02' };
+  const old = commit(initial, log(empty, undefined, repeatedTime));
+  const result = submit(old, edit(old.job, next, invitation), agent);
+  assert.ok(!result.ok && result.failure.reason === 'invalidInput');
+  assert.match(result.failure.message, /时区/);
+});
