@@ -211,6 +211,23 @@ body:has(.zj-setup-shell) {
   gap: 12px;
 }
 
+.zj-setup-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.zj-setup-dim-options {
+  color: var(--zj-text) !important;
+  font-weight: var(--zj-font-medium);
+}
+
+.zj-setup-level-cell {
+  font-weight: var(--zj-font-semibold);
+  color: var(--zj-accent);
+  white-space: nowrap;
+}
+
 .zj-setup-card {
   background: var(--zj-panel);
   border: 1px solid var(--zj-row-line);
@@ -411,6 +428,10 @@ body:has(.zj-setup-shell) {
   .zj-setup-grid-3 {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .zj-setup-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 767px) {
@@ -453,6 +474,15 @@ body:has(.zj-setup-shell) {
 
   .zj-setup-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .zj-setup-grid-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .zj-setup-badge {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .zj-setup-btn {

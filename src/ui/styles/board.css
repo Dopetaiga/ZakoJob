@@ -1479,6 +1479,8 @@
   border-radius: var(--zj-radius-dialog-small);
   padding: 24px;
   width: min(400px, calc(100vw - 24px));
+  max-height: min(90dvh, 820px);
+  overflow-y: auto;
   box-shadow: var(--zj-shadow-dialog);
   font-family: inherit;
 }
@@ -2404,6 +2406,177 @@ body:has(.zj-app-shell) {
   width: 100%;
 }
 
+.zj-agent-connect {
+  padding: 12px 0;
+}
+
+.zj-agent-connect-details {
+  font-size: 13px;
+  color: var(--zj-muted);
+}
+
+.zj-agent-connect-summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--zj-text);
+  font-weight: var(--zj-font-semibold);
+}
+
+.zj-agent-connect-summary::-webkit-details-marker {
+  display: none;
+}
+
+.zj-agent-connect-summary-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.zj-agent-connect-title {
+  font-size: 14px;
+  font-weight: var(--zj-font-semibold);
+}
+
+.zj-agent-connect-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--zj-radius-badge);
+  background: var(--zj-subtle);
+  color: var(--zj-muted);
+  font-size: var(--zj-secondary-size);
+  font-weight: var(--zj-font-medium);
+}
+
+.zj-agent-connect-badge.is-accent {
+  background: var(--zj-accent-bg);
+  color: var(--zj-accent);
+}
+
+.zj-agent-connect-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.zj-agent-connect-desc {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.zj-agent-connect-addr {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--zj-radius-control);
+  background: var(--zj-soft);
+  color: var(--zj-text);
+  font-size: var(--zj-secondary-size);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.zj-agent-connect-native {
+  padding: 10px 12px;
+  border-radius: var(--zj-radius-control);
+  border: 1px solid var(--zj-line);
+  background: var(--zj-accent-bg);
+  color: var(--zj-text);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.zj-agent-connect-native strong {
+  font-size: 13px;
+  font-weight: var(--zj-font-semibold);
+  color: var(--zj-accent);
+}
+
+.zj-agent-connect-native p {
+  margin: 0;
+  font-size: var(--zj-secondary-size);
+  color: var(--zj-text);
+  line-height: 1.5;
+}
+
+.zj-agent-connect-native-hint {
+  color: var(--zj-muted);
+}
+
+.zj-agent-connect-notes {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--zj-secondary-size);
+  line-height: 1.5;
+  color: var(--zj-muted);
+}
+
+.zj-agent-connect-label {
+  margin: 0;
+  font-size: var(--zj-secondary-size);
+  font-weight: var(--zj-font-medium);
+  color: var(--zj-text);
+}
+
+.zj-agent-connect-code {
+  margin: 0;
+  padding: 10px 12px;
+  max-width: 100%;
+  max-height: 196px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-radius: var(--zj-radius-control);
+  border: 1px solid var(--zj-line);
+  background: var(--zj-soft);
+  color: var(--zj-text);
+  font-family: inherit;
+  font-size: var(--zj-secondary-size);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.zj-agent-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.zj-agent-connect-link {
+  color: var(--zj-accent);
+  font-size: var(--zj-secondary-size);
+  font-weight: var(--zj-font-medium);
+  text-decoration: none;
+}
+
+.zj-agent-connect-link:hover {
+  text-decoration: underline;
+}
+
+.zj-agent-connect-status {
+  margin: 0;
+  font-size: var(--zj-secondary-size);
+  color: var(--zj-green);
+}
+
+.zj-agent-connect-status.is-warn {
+  color: var(--zj-amber);
+}
+
 @media (max-width: 767px) {
   .zj-dialog {
     margin: auto auto 0;
@@ -2512,6 +2685,9 @@ body:has(.zj-app-shell) {
   .zj-module-check,
   .zj-about-block summary,
   .zj-about-links a,
+  .zj-agent-connect-summary,
+  .zj-agent-connect-copy-btn,
+  .zj-agent-connect-link,
   .zj-time-helper-row .zj-text-btn,
   .zj-section-heading .zj-btn-primary {
     min-height: var(--zj-touch-target);
@@ -2519,9 +2695,13 @@ body:has(.zj-app-shell) {
   .zj-agenda-title-btn,
   .zj-meta-line .zj-text-btn,
   .zj-meta-line .zj-inline-link,
-  .zj-about-links a {
+  .zj-about-links a,
+  .zj-agent-connect-link {
     display: inline-flex;
     align-items: center;
+  }
+  .zj-agent-connect-copy-btn {
+    width: 100%;
   }
   .zj-section-main-title {
     font-size: 20px;
