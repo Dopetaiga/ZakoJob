@@ -56,12 +56,15 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
     try {
       await page.getByRole('button', { name: '添加岗位' }).first().click();
       const jobDialog = page.locator('dialog[open]');
-      await jobDialog.getByLabel('招聘链接（http / https）').fill('https://jobs.example.com/p/42');
+      const postingUrl = 'https://jobs.example.com/p/42';
+      await jobDialog.getByLabel('招聘链接（http / https）').fill(postingUrl);
       await jobDialog.getByRole('button', { name: '添加' }).click();
 
       // 仅链接卡按域名+路径识别（display 名为 host+path），用包含匹配定位
       const card = page.locator('.zj-desktop-card[aria-label*="jobs.example.com"]');
       await card.waitFor();
+      const jobId = await card.getAttribute('data-job-id');
+      assert.ok(jobId);
       await card.getByRole('button', { name: /星标/ }).click();
       await card.getByRole('button', { name: /取消星标/ }).waitFor({ timeout: 8_000 });
 
@@ -82,7 +85,9 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
         ['二面 · 待面试'],
         '跳步后二面应是唯一节点',
       );
-      assert.equal((await stepIds(card)).length, 1);
+      const idsBeforeEdit = await stepIds(card);
+      assert.equal(idsBeforeEdit.length, 1);
+      assert.ok(idsBeforeEdit[0]);
 
       // 标题旁补资料：资料编辑不新增进展，原链接仍可打开
       await editProfileFromTitle(page, card, async (profilePanel) => {
@@ -92,12 +97,27 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
       // 补资料后公司名生效，卡的识别名由链接变为公司名，需重新定位
       const renamedCard = desktopCard(page, '青禾科技');
       await renamedCard.waitFor({ timeout: 8_000 });
-      assert.equal(await stepTitles(renamedCard).then((t) => t.length), 1, '补资料不得新增进展');
-      assert.equal(
-        await renamedCard.locator('a[href="https://jobs.example.com/p/42"]').count(),
-        1,
-        '补资料后原链接仍须可打开',
-      );
+      assert.equal(await renamedCard.getAttribute('data-job-id'), jobId, '补资料须沿用原岗位');
+      assert.deepEqual(await stepIds(renamedCard), idsBeforeEdit, '补资料不得新增或替换节点');
+      assert.deepEqual(await stepTitles(renamedCard), ['二面 · 待面试']);
+      assert.equal(await renamedCard.getByRole('button', { name: /取消星标/ }).getAttribute('aria-pressed'), 'true');
+
+      await renamedCard.getByRole('button', { name: /岗位详情/ }).click();
+      const detail = page.getByRole('dialog', { name: '岗位详情' });
+      assert.equal(await detail.getAttribute('data-job-id'), jobId);
+      await detail.getByText('后端开发实习生', { exact: true }).waitFor();
+      const link = detail.getByRole('link');
+      assert.equal(await link.getAttribute('href'), postingUrl, '详情须保留原招聘链接');
+
+      // 新标签页的首次导航由浏览器上下文拦截，不访问外部招聘站点。
+      await context.route(postingUrl, route => route.fulfill({ contentType: 'text/html', body: 'Job 42' }));
+      const [posting] = await Promise.all([
+        page.waitForEvent('popup', { timeout: 8_000 }),
+        link.click(),
+      ]);
+      await posting.waitForURL(postingUrl, { timeout: 8_000 });
+      assert.equal(await posting.locator('body').innerText(), 'Job 42', '补资料后点击详情链接须打开原岗位');
+      await posting.close();
       assert.equal(errors.length, 0);
     } catch (err) {
       await shot(page, 'idb-skip-failure');
