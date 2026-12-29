@@ -12,9 +12,7 @@ export function createEmptyBoardState(options: EmptyStateOptions = {}): HTMLElem
 
   const desc = document.createElement('p');
   desc.className = 'zj-empty-board-desc';
-  desc.textContent =
-    options.description ??
-    '可以先粘贴一个招聘链接收藏，或直接从公司、职位与当前面试轮次开始记录。';
+  desc.textContent = options.description ?? '粘贴招聘链接，或填写公司和职位。';
 
   section.append(title, desc);
 
