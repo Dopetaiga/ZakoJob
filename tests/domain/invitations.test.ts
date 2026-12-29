@@ -79,3 +79,48 @@ it('旧命令改期、明确沿用和仅改名在同一次版本推进内判断�
     assert.equal(original.detail.entryStatus, 'active');
   }
 });
+
+const agent = { bindingId: 'fictional-binding', policyVersion: 2 };
+const message = {
+  subject: '面试改期', sender: 'recruiting@example.test', sentAt: '2031-04-01T10:00:00+08:00',
+  complete: true, text: '请以本次安排为准。\n\n云盒设计',
+};
+
+function moveInterview(current: Job, date: string, eventId: string) {
+  const command: JobCommand = {
+    kind: 'update-step', ...target, expectedVersion: current.version,
+    payload: { targetKind: 'interview', patch: { scheduledAt: { precision: 'date', date } } },
+    invitation: { eventId, message, fields: { entryUrl } },
+  };
+  const next = dispatchJobCommand(current, command);
+  assert.ok(next.ok);
+  return { command, previous: current, job: next.job, agent };
+}
+
+it('按事件摘要识别换键重发，不读历史正文。删除单封一并清除摘要，保留独立资料', () => {
+  const initial = moveInterview(job, '2031-04-11', 'original');
+  const first = applyInvitationChange({ ...initial, events: [], detail: null });
+  assert.ok(first.ok && first.detail);
+  const [event] = first.events;
+  assert.match(event.messageFingerprint!, /^[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(event).includes(message.sender));
+  const retry = moveInterview(first.job, '2031-04-12', 'forwarded');
+  const second = applyInvitationChange({
+    ...retry, events: first.events, detail: {
+      ...first.detail, messages: first.detail.messages.map(m => ({ ...m, text: '', sender: undefined })),
+    },
+  });
+  assert.ok(!second.ok && second.failure.reason === 'invalidInput');
+  assert.match(second.failure.message, /可能已保存/);
+  const deleted = applyInvitationChange({
+    ...first, previous: first.job,
+    command: { ...target, kind: 'delete-message', eventId: event.eventId, expectedVersion: 2 },
+  });
+  assert.ok(deleted.ok && deleted.detail);
+  assert.deepEqual(deleted.detail.messages, []);
+  assert.equal(deleted.detail.fields.entryUrl, entryUrl);
+  assert.deepEqual(deleted.events, [{
+    ...target, ...agent, eventId: 'original', fields: 'saved', message: 'deleted',
+  }]);
+  assert.equal(isInvitationReplay(deleted.events[0], initial.command, agent), false);
+});
