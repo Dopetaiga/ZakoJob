@@ -5,7 +5,8 @@ import { describe, it } from 'node:test';
 import { listJobSchedule, type Job, type JobScheduleFilter } from '../../src/domain/index.ts';
 import { domainJobToCardData } from '../../src/ui/store-bridge.ts';
 import type { JobCardData, JobStep } from '../../src/ui/types.ts';
-import { listScheduleEvents } from '../../src/ui/schedule-events.ts';
+import { cardStepToFlowNode, listScheduleEvents } from '../../src/ui/schedule-events.ts';
+import { deriveUpcomingAgenda } from '../../src/ui/format.ts';
 
 function makeJob(overrides: Partial<JobCardData> = {}): JobCardData {
   return {
@@ -49,7 +50,7 @@ describe('跨岗位日程事件投影', () => {
         for (const filter of filters) {
           const events = listScheduleEvents(cards, filter);
           assert.deepEqual(events, listJobSchedule(jobs, filter).map(entry => ({
-            jobId: entry.jobId, stepId: entry.nodeId, company: '云杉', position: '开发',
+            jobId: entry.jobId, stepId: entry.nodeId, kind: entry.kind, company: '云杉', position: '开发',
             date: entry.when.date, label: entry.label, status: entry.status, active: entry.active,
             ...(entry.when.precision === 'datetime'
               ? { time: entry.when.time, timeZone: entry.when.timeZone } : {}),
@@ -60,6 +61,26 @@ describe('跨岗位日程事件投影', () => {
       if (original === undefined) delete process.env.TZ;
       else process.env.TZ = original;
     }
+  });
+
+  it('晋级依据随日程保留，通过和已面均退出待办，同轮多场各自可定位', () => {
+    const scheduledAt = { precision: 'date', date: '2026-11-27' } as const;
+    const passedBy = { nodeId: 'second', previousStatus: 'pending' } as const;
+    const first = { kind: 'interview', roundLabel: '一面', id: 'first', status: 'completed', scheduledAt, passedBy } as const;
+    const second = { ...first, roundLabel: '技术面', id: 'second', status: 'pending', passedBy: undefined } as const;
+    const extra = { ...second, id: 'extra', sameRound: true };
+    const jobs = [makeJob({ steps: [first, second, extra] })];
+    assert.deepEqual(cardStepToFlowNode(first), {
+      id: 'first', kind: 'interview', round: '一面', status: 'done', scheduledAt, passedBy,
+    });
+    assert.deepEqual(cardStepToFlowNode(extra), {
+      id: 'extra', kind: 'interview', round: '技术面', status: 'pending', scheduledAt, sameRound: true,
+    });
+    assert.deepEqual(listScheduleEvents(jobs).map(e => [e.stepId, e.status, e.kind]), [
+      ['first', '已通过', 'interview'], ['second', '待面试', 'interview'], ['extra', '待面试', 'interview'],
+    ]);
+    assert.deepEqual(listScheduleEvents(jobs, { activeOnly: true }).map(e => e.stepId), ['second', 'extra']);
+    assert.deepEqual(deriveUpcomingAgenda(jobs).map(item => item.stepId), ['second', 'extra']);
   });
 
   it('面试节点按实际轮次投影，待面试计入有效安排，已面仍可见但不再有效', () => {
