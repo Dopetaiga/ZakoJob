@@ -32,7 +32,9 @@ export type {
   OfferStepPatch,
 } from './actions.ts';
 
-export { getLatestFlowNode, isFollowingUp, orderJobList } from './derive.ts';
+export { getLatestFlowNode, inferNextInterviewRound, isFollowingUp, orderJobList } from './derive.ts';
+export { matchJob, type JobMatch, type JobMatchHint } from './match-job.ts';
+export { listJobSchedule, type JobScheduleEntry, type JobScheduleFilter } from './schedule.ts';
 export { newId, type IdFactory } from './ids.ts';
 export { validateDeadline, validateDeadlineFormat } from './deadline.ts';
 

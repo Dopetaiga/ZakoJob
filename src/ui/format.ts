@@ -5,7 +5,8 @@ import {
   type BoardModulePlacement,
   type BoardPreferences,
 } from '../data/contract.ts';
-import { validateDeadline, type Deadline } from '../domain/index.ts';
+import { inferNextInterviewRound as inferDomainRound, validateDeadline, type Deadline } from '../domain/index.ts';
+import { cardStepToFlowNode } from './schedule-events.ts';
 import type {
   AgendaItem,
   ApplicationResult,
@@ -466,31 +467,9 @@ export function getCompleteActionLabel(step: JobStep | null): string | null {
   return null;
 }
 
-const INTERVIEW_ROUND_SEQUENCE = ['一面', '二面', '三面', '四面', '五面', '终面'] as const;
-
-/**
- * Infers an editable default round label from existing interview steps
- * (starting from 一面, advancing past the highest logged round).
- */
+/** 工作台保留 JobStep 入参，按领域流程推算可编辑的轮次。 */
 export function inferNextInterviewRound(steps: readonly JobStep[]): string {
-  let interviewCount = 0;
-  let highestIndex = -1;
-  for (const step of steps) {
-    if (step.kind !== 'interview') continue;
-    interviewCount += 1;
-    const idx = INTERVIEW_ROUND_SEQUENCE.indexOf(
-      step.roundLabel.trim() as (typeof INTERVIEW_ROUND_SEQUENCE)[number],
-    );
-    if (idx > highestIndex) {
-      highestIndex = idx;
-    }
-  }
-  if (interviewCount === 0) return '一面';
-  const nextIndex = Math.max(highestIndex + 1, interviewCount);
-  if (nextIndex < INTERVIEW_ROUND_SEQUENCE.length) {
-    return INTERVIEW_ROUND_SEQUENCE[nextIndex]!;
-  }
-  return '加面';
+  return inferDomainRound(steps.map(cardStepToFlowNode));
 }
 
 /**
