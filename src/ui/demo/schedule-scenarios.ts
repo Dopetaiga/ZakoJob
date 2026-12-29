@@ -140,8 +140,10 @@ function buildDomainJob(spec: JobFixtureSpec): Job {
   }
 
   for (const step of spec.steps) {
-    // 登记环节统一经数据层分发函数执行（与真实存储同一条命令路径）。
-    const payload: LogStepPayload = step;
+    // 样例的已面、已完成状态在登记后单独更正，新增命令只提交允许的字段。
+    const payload: LogStepPayload = step.kind === 'interview'
+      ? { kind: step.kind, round: step.round, scheduledAt: step.scheduledAt, sameRound: step.sameRound }
+      : step.kind === 'assessment' ? { kind: step.kind, deadline: step.deadline } : step;
     job = mustOk(
       dispatchJobCommand(job, {
         kind: 'log-step',
