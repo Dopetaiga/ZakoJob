@@ -294,8 +294,16 @@ export function createStepFormDialog(
     activeAction: 'submit' | 'withdraw' = 'submit',
   ): void => {
     submitting = busy;
+    if (busy && (document.activeElement === submitBtn || document.activeElement === withdrawBtn)) {
+      dialog.focus({ preventScroll: true });
+    }
     submitBtn.disabled = busy;
     withdrawBtn.disabled = busy;
+    cancelBtn.disabled = busy;
+    closeBtn.disabled = busy;
+    if (!busy && dialog.open && document.activeElement === dialog) {
+      cancelBtn.focus({ preventScroll: true });
+    }
     submitBtn.textContent =
       busy && activeAction === 'submit'
         ? '保存中…'

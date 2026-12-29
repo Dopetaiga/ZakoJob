@@ -1491,6 +1491,11 @@
   overflow-y: auto;
 }
 
+:is(.zj-dialog-form, .zj-dialog-step) button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .zj-dialog-detail {
   width: min(680px, calc(100vw - 32px));
   max-height: min(85dvh, 780px);

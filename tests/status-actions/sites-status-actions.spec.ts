@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
+import type { Page } from '@playwright/test';
 import {
   desktopCard,
   pressAndSettle,
@@ -34,6 +35,33 @@ after(async () => {
 beforeEach(async () => {
   await board?.resetD1();
 });
+
+/** 暂停一次真实请求，核对提交或冲突重读期间的弹窗，再放行并等待错误反馈。 */
+async function checkDialogDuringRequest(page: Page, url: string, submit: () => Promise<void>) {
+  let resume!: () => void;
+  const paused = new Promise<void>(resolve => { resume = resolve; });
+  await page.route(url, async route => {
+    await paused;
+    await route.continue();
+  }, { times: 1 });
+  const dialog = page.getByRole('dialog');
+  const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+  const close = dialog.getByRole('button', { name: /^关闭(弹窗|表单)$/ });
+  try {
+    await Promise.all([page.waitForRequest(url, { timeout: 8_000 }), submit()]);
+    assert.ok(await cancel.isDisabled(), '请求未结束时应明确禁用取消');
+    assert.ok(await close.isDisabled(), '请求未结束时应明确禁用关闭');
+    await page.keyboard.press('Escape');
+    assert.ok(await dialog.isVisible(), '请求未结束时 Esc 不得关闭弹窗');
+    assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)), '忙时焦点应留在弹窗内');
+  } finally {
+    resume();
+  }
+  await dialog.getByRole('alert').waitFor({ timeout: 8_000 });
+  assert.ok(await cancel.isEnabled());
+  assert.ok(await close.isEnabled());
+  assert.ok(await cancel.evaluate(el => el === document.activeElement), '操作失败后焦点应回到取消按钮');
+}
 
 describe('5.3 正式工作台状态推进（Sites 腿）', () => {
   it('状态表逐行推进全程经 D1 确认保存，节点 ID 重读稳定', async () => {
@@ -62,7 +90,9 @@ describe('5.3 正式工作台状态推进（Sites 腿）', () => {
       const jobDialog = page.locator('dialog[open]');
       await jobDialog.getByLabel('公司').fill('溯源数据');
       await jobDialog.getByLabel('职位').fill('Go 开发');
-      await jobDialog.getByRole('button', { name: '添加' }).click();
+      await checkDialogDuringRequest(page, '**/api/board/commands', () =>
+        jobDialog.getByRole('button', { name: '添加' }).click(),
+      );
 
       const dialogAlert = jobDialog.getByRole('alert');
       await dialogAlert.waitFor({ timeout: 8_000 });
@@ -76,6 +106,7 @@ describe('5.3 正式工作台状态推进（Sites 腿）', () => {
       assert.equal(await board.countJobsInD1(), 1, 'D1 必须已在丢包前实际提交');
 
       await jobDialog.getByRole('button', { name: '取消' }).click();
+      assert.ok(await page.locator('[data-action="add-job"]:focus').count(), '取消建档后焦点回到添加岗位');
       await unknownBanner.getByRole('button', { name: '刷新查看' }).click();
       const card = desktopCard(page, '溯源数据');
       await card.waitFor({ timeout: 8_000 });
@@ -118,7 +149,9 @@ describe('5.3 正式工作台状态推进（Sites 腿）', () => {
       await stepTitle(cardAfter, '二面').waitFor({ timeout: 8_000 });
 
       const requestsBeforeConflict = board.commandRequestCount();
-      await withdrawLastStep(tabB, cardB, { tone: 'conflict' });
+      await checkDialogDuringRequest(tabB, '**/api/board/jobs', () =>
+        withdrawLastStep(tabB, cardB, { tone: 'conflict' }),
+      );
       const conflictBanner = tabB.locator('.zj-feedback-banner[data-tone="conflict"]');
       await conflictBanner.waitFor({ timeout: 8_000 });
       // 明确拒绝后对话框按设计保持打开并显示失败，先关闭再操作横幅
@@ -126,6 +159,8 @@ describe('5.3 正式工作台状态推进（Sites 腿）', () => {
         .locator('dialog[open].zj-dialog')
         .getByRole('button', { name: '取消' })
         .click();
+      assert.ok(await cardB.getByRole('button', { name: /编辑一面/ }).evaluate(el => el === document.activeElement),
+        '取消撤回后焦点回到重读后的一面节点');
       assert.ok(
         (await conflictBanner.textContent())?.includes('进展已变更'),
         '真实 Worker 应明确拒绝过时撤回',

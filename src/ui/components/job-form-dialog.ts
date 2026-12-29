@@ -181,7 +181,13 @@ export function createJobFormDialog(
 
   const setSubmitting = (busy: boolean): void => {
     submitting = busy;
+    if (busy && document.activeElement === submitBtn) dialog.focus({ preventScroll: true });
     submitBtn.disabled = busy;
+    cancelBtn.disabled = busy;
+    closeBtn.disabled = busy;
+    if (!busy && dialog.open && document.activeElement === dialog) {
+      cancelBtn.focus({ preventScroll: true });
+    }
     submitBtn.textContent = busy ? '保存中…' : mode === 'create' ? '添加' : '保存';
   };
 
