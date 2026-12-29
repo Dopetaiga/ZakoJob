@@ -445,4 +445,92 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
       await context.close();
     }
   });
+
+  it('浏览器实测可信 Intl 设备时区线索：上海、纽约与缺失检测，且忽略 URL 伪造时区', async () => {
+    const cases: ReadonlyArray<{
+      name: string;
+      timezoneId: string;
+      breakIntl?: boolean;
+      decoyQuery: string;
+      expectedAttr: string;
+      expectedInPrompt: string;
+      forbiddenInPrompt: string;
+    }> = [
+      {
+        name: '上海',
+        timezoneId: 'Asia/Shanghai',
+        decoyQuery: '?tz=Europe/London#tz=Pacific/Auckland',
+        expectedAttr: 'Asia/Shanghai',
+        expectedInPrompt: '设备时区 Asia/Shanghai（仅作显示/核对参考，非来源时区授权）',
+        forbiddenInPrompt: 'Europe/London',
+      },
+      {
+        name: '纽约',
+        timezoneId: 'America/New_York',
+        decoyQuery: '?timeZone=Asia/Tokyo#America/Los_Angeles',
+        expectedAttr: 'America/New_York',
+        expectedInPrompt: '设备时区 America/New_York（仅作显示/核对参考，非来源时区授权）',
+        forbiddenInPrompt: 'Asia/Tokyo',
+      },
+      {
+        name: '缺失检测',
+        timezoneId: 'Asia/Shanghai',
+        breakIntl: true,
+        decoyQuery: '?tz=Europe/Berlin#Asia/Shanghai',
+        expectedAttr: 'unknown',
+        expectedInPrompt: '时区未检出：请先向我确认有效 IANA 时区',
+        forbiddenInPrompt: 'Europe/Berlin',
+      },
+    ];
+
+    for (const tc of cases) {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        timezoneId: tc.timezoneId,
+        permissions: ['clipboard-read', 'clipboard-write'],
+      });
+      if (tc.breakIntl) {
+        await context.addInitScript(`(() => {
+          const orig = Intl.DateTimeFormat.prototype.resolvedOptions;
+          Intl.DateTimeFormat.prototype.resolvedOptions = function () {
+            const opts = orig.call(this);
+            return Object.assign({}, opts, { timeZone: '' });
+          };
+        })()`);
+      }
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (err) => errors.push(err.message));
+
+      try {
+        await page.goto(`${staticBaseUrl}${tc.decoyQuery}`, { waitUntil: 'networkidle' });
+        await page.getByRole('heading', { name: '还没有记录岗位' }).waitFor();
+
+        await page.locator('[data-action="open-settings"]').click();
+        const section = page.locator('dialog[open] .zj-agent-connect');
+        await section.waitFor();
+        assert.equal(
+          await section.getAttribute('data-device-timezone'),
+          tc.expectedAttr,
+          `${tc.name} 场景 data-device-timezone 不符`,
+        );
+
+        await section.locator('[data-action="toggle-agent-connect"]').click();
+        await section.locator('[data-action="copy-agent-connect-prompt"]').click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        assert.ok(copied.includes(tc.expectedInPrompt), `${tc.name} 缺少预期时区线索: ${copied}`);
+        assert.ok(copied.includes('有明确通知时保留源时间与时区'));
+        assert.ok(copied.includes('UTC'));
+        assert.equal(copied.includes(tc.forbiddenInPrompt), false, `${tc.name} 不得拼接 URL 伪造时区`);
+        if (tc.breakIntl) {
+          assert.equal(copied.includes('Asia/Shanghai'), false, '缺失检测场景不得回退硬编码时区');
+          assert.ok(copied.includes('勿猜测'));
+        }
+        assertNoSecrets(copied);
+        assert.equal(errors.length, 0, errors.join('; '));
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });

@@ -1,5 +1,6 @@
 import {
   buildUniversalAgentConnectPrompt,
+  detectBrowserTimeZone,
   sanitizeBoardUrl,
   type InstanceRuntimeMode,
 } from '../../setup/agent-capability.ts';
@@ -190,11 +191,14 @@ export function createAgentConnectionPanel(
         ? window.location?.href
         : undefined;
   const cleanBoardUrl = sanitizeBoardUrl(rawHref);
+  // 仅取可信 Intl 设备时区，不从 URL 参数或邮件文本读取。
+  const deviceTimeZone = detectBrowserTimeZone();
 
   const promptText = buildUniversalAgentConnectPrompt({
     mode,
     boardUrl: cleanBoardUrl,
     hasVerifiedNativeEntry: Boolean(activeNativeEntry),
+    deviceTimeZone,
   });
 
   const config = resolveModeConfig(mode, activeNativeEntry);
@@ -202,6 +206,7 @@ export function createAgentConnectionPanel(
   const root = document.createElement('section');
   root.className = 'zj-settings-section zj-agent-connect';
   root.dataset.instanceMode = mode;
+  root.dataset.deviceTimezone = deviceTimeZone ?? 'unknown';
   root.setAttribute('aria-label', '连接 AI 助手');
 
   const details = document.createElement('details');

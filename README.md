@@ -6,9 +6,9 @@
 
 扎口Job 是一款个人求职看板。按岗位记录投递和面试进展，在同一张日历上查看面试时间、笔试截止日和 Offer 答复期限。
 
-默认在当前浏览器保存，无需注册。把仓库地址发给能运行命令或部署站点的 AI 助手，就能[请它安装](#交给-ai-agent-部署或更新)。想在手机和电脑上使用同一份看板，可[部署私有站点](docs/sites.md)。
+默认在当前浏览器保存，无需注册。把仓库地址发给能运行命令或部署站点的 AI 助手，就能[请它安装](#交给-ai-agent-部署或更新)；想多端同步可[部署私有站点](docs/sites.md)。打开首页直达看板，[安装引导](setup.html)说明存储与更新，接入邮件同步请打开「设置 → 连接 AI 助手」。
 
-打开首页直接进入看板。[安装引导](setup.html)介绍存储与更新方式。要从招聘邮件登记进展，请打开「设置 → 连接 AI 助手」。
+> **给 AI 助手（只收到仓库链接时）**：先按链接指定的**同一分支或提交**（含斜线分支如 `/tree/v03/agent-sync-preview`）读 [AGENTS.md](AGENTS.md) 与 [docs/agent-setup.md](docs/agent-setup.md)，核对来源与版本，不要默默改用 `main`。无上下文时先用 1 问确认意图（了解项目 / 安装更新 / 接入看板），全程最多 2 问；不要把收到链接当成发布、开通邮箱、写入或自动任务授权。
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/board-mobile.png">
@@ -30,7 +30,7 @@
 
 ## 交给 AI Agent 部署或更新
 
-把仓库地址发给 **Codex、Muse、Gemini、Antigravity、ZCode、T3 Code** 等任意能操作终端或部署站点的 AI Agent，直接复制下面对应的一句话发送即可（也可打开 [setup.html](setup.html) 一键复制并查看验收与存储说明）。Agent 会先阅读 [AGENTS.md](AGENTS.md) 与[多 Agent 问答部署剧本](docs/agent-setup.md)，需求明确时直接执行，否则用不超过 2 个通俗问题确认你的使用方式后自动完成；若当前环境只有网页浏览能力，则会直接说明缺失的能力边界：
+把仓库地址发给 **Codex、Muse、Gemini、Antigravity、ZCode、T3 Code** 等任意能操作终端或部署站点的 AI Agent，直接发链接或复制下面一句话即可（也可打开 [setup.html](setup.html) 一键复制）。Agent 会先按链接指向的同一分支/提交阅读 [AGENTS.md](AGENTS.md) 与[多 Agent 问答部署剧本](docs/agent-setup.md)；无上下文时先确认意图，全程最多 2 问，不会把链接当作发布或写入授权。安装完成后请从看板右上角「设置 → 连接 AI 助手」继续接入，涉及时间安排时会先确认你的 IANA 时区；若当前环境只有网页浏览能力，则会如实说明缺失边界：
 
 **首次安装 / 部署：**
 
