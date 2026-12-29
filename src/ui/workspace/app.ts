@@ -478,6 +478,7 @@ export function createJobBoardApp(
           expectedVersion: payload.expectedVersion,
           nodeId: payload.nodeId,
           step: addStepInputToLogPayload(payload.step),
+          ...(payload.invitation && { invitation: payload.invitation }),
         },
         '已登记新进展',
       );
@@ -487,7 +488,7 @@ export function createJobBoardApp(
       return result.ok;
     }
 
-    const updatePayload = addStepInputToUpdatePayload(payload.step, payload.preservePass);
+    const updatePayload = addStepInputToUpdatePayload(payload.step, payload.preserveStatus);
     if (!updatePayload) {
       stepFormDialog.showError('该环节类型不支持编辑。');
       return false;
@@ -500,6 +501,8 @@ export function createJobBoardApp(
         expectedVersion: payload.expectedVersion,
         nodeId: payload.nodeId,
         payload: updatePayload,
+        ...(payload.invitation && { invitation: payload.invitation }),
+        ...(payload.keepEntry && { keepEntry: true }),
       },
       '已更正历史环节',
     );
@@ -509,6 +512,8 @@ export function createJobBoardApp(
     return result.ok;
   },
   {
+    invitations: store.getInvitation && store.listInvitationStates && store.submitInvitation
+      ? { store, index: invitations } : undefined,
     async onRemoveLatestStep(payload) {
       const result = await withdrawStep(payload.jobId, payload.nodeId, payload.expectedVersion);
       if (!result.ok && result.errorMessage) {
