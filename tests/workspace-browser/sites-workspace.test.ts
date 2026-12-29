@@ -393,9 +393,12 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
     assert.equal(commandRequestCount, 6);
     assert.equal(final.version, 6);
     assert.equal(final.id, ended.id);
-    assert.deepEqual(final.flow[0], ended.flow[0]);
-    assert.deepEqual(final.flow.map(node => node.kind === 'interview' && [node.round, node.status]),
-      [['二面', 'pending'], ['三面', 'pending'], ['四面', 'pending']]);
+    assert.deepEqual(final.flow, [
+      { ...ended.flow[0], status: 'done', passedBy: { nodeId: final.flow[1]!.id, previousStatus: 'pending' } },
+      { kind: 'interview', id: final.flow[1]!.id, round: '三面', status: 'done',
+        passedBy: { nodeId: final.flow[2]!.id, previousStatus: 'pending' } },
+      { kind: 'interview', id: final.flow[2]!.id, round: '四面', status: 'pending' },
+    ]);
     assert.deepEqual(errors, []);
   });
 
