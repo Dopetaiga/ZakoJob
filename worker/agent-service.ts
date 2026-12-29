@@ -83,7 +83,8 @@ async function createApplication(db: D1Database, { jobId, input }: ReturnType<ty
 }
 
 async function fillProfile(db: D1Database, { jobId, expectedVersion, patch }: ReturnType<typeof parseUpdate>) {
-  const job = await getJob(db, jobId);
+  const snapshot = patch.company || patch.position || patch.postingUrl ? await listJobs(db) : undefined;
+  const job = snapshot ? snapshot.find(candidate => candidate.id === jobId) : await getJob(db, jobId);
   if (!job) return review('notFound', []);
   if (!isFollowingUp(job)) return review('ended', [job]);
   if (job.version !== expectedVersion) return conflict();
@@ -95,7 +96,12 @@ async function fillProfile(db: D1Database, { jobId, expectedVersion, patch }: Re
     .map(field => ({ field, current: job.profile[field], proposed: result.job.profile[field] }));
   if (differences.length) return review('profileConflict', [job], { differences });
   if (!changed.length) return recorded(job);
-  return commit(db, result.job, job);
+  if (snapshot) {
+    // 不能把另一份申请的链接或公司与职位组合填入当前空缺。
+    const match = matchJob(snapshot, { jobId, ...result.job.profile });
+    if (match.kind !== 'matched') return review(match.kind, match.candidates);
+  }
+  return commit(db, result.job, job, undefined, snapshot);
 }
 
 function getTime(step: AgentStep | FlowNode): Deadline | null {
@@ -189,6 +195,11 @@ async function recordProgress(db: D1Database, args: Progress): Promise<Result> {
   return commit(db, { ...appended.job, version: job.version }, previous, nodeId, jobs);
 }
 
+function canReschedule(node: FlowNode) {
+  return node.kind === 'offer' || (node.kind === 'assessment' && !node.completed) ||
+    (node.kind === 'interview' && node.status === 'pending');
+}
+
 async function reschedule(
   db: D1Database,
   { jobId, expectedVersion, nodeId, previous, when, targetKind }: ReturnType<typeof parseReschedule> & { targetKind?: unknown },
@@ -199,13 +210,17 @@ async function reschedule(
   const node = job.flow.find(item => item.id === nodeId);
   if (!node || (targetKind && node.kind !== targetKind)) return review('nodeMismatch', [job], { nodeId });
   if (node.kind === 'applied' || node.kind === 'oc') return rejected(403, 'forbidden', '该环节不支持改期。');
-  if ((node.kind === 'assessment' && node.completed) || (node.kind === 'interview' && node.status !== 'pending')) {
-    return review('completed', [job], { nodeId });
-  }
+  if (!canReschedule(node)) return review('completed', [job], { nodeId });
   const current = getTime(node);
   if (sameTime(current, when)) return recorded(job, nodeId);
   if (job.version !== expectedVersion) return conflict();
   if (!sameTime(current, previous)) return review('previousMismatch', [job], { nodeId, current });
+  const possible = job.flow.filter(other => other.kind === node.kind && canReschedule(other) &&
+    sameTime(getTime(other), previous) &&
+    (other.kind !== 'interview' || (node.kind === 'interview' && other.round === node.round)));
+  if (possible.length > 1) {
+    return review('ambiguousStep', [job], { nodeIds: possible.map(item => item.id) });
+  }
   const result = node.kind === 'interview'
     ? updateInterviewStep(job, expectedVersion, nodeId, { scheduledAt: when })
     : node.kind === 'assessment'
