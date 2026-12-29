@@ -29,7 +29,15 @@ function createJobLink(url: string, className: string): HTMLAnchorElement {
   link.href = url;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
-  link.append(document.createTextNode(formatUrlDisplay(url)), createIcon('arrow-up-right'));
+  const label = document.createElement('span');
+  const display = formatUrlDisplay(url);
+  const separator = display.search(/[/?]/);
+  if (separator > 0) {
+    label.append(display.slice(0, separator), document.createElement('wbr'), display.slice(separator));
+  } else {
+    label.textContent = display;
+  }
+  link.append(label, createIcon('arrow-up-right'));
   return link;
 }
 
@@ -121,9 +129,13 @@ export function createJobIdentity(
     edit.addEventListener('click', () => callbacks.onRequestEditDetails?.(job));
     actions.append(edit);
   }
+  // 桌面侧栏展开时，给域名留出完整的一行。
+  const starBesideLinkActions = linkOnly && !mobile;
+  if (starBesideLinkActions) actions.append(star);
   heading.append(title);
   if (actions.children.length) heading.append(actions);
-  identity.append(createCompanyMark(job.company), heading, star);
+  identity.append(createCompanyMark(job.company), heading);
+  if (!starBesideLinkActions) identity.append(star);
   return identity;
 }
 

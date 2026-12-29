@@ -257,6 +257,7 @@ button.zj-job-label:is(:hover, :focus-visible) {
   font-size: var(--zj-role-size-desktop);
   font-weight: var(--zj-font-regular);
   color: var(--zj-text);
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
@@ -312,6 +313,16 @@ button.zj-job-label:is(:hover, :focus-visible) {
   width: 14px;
   height: 14px;
   color: var(--zj-muted);
+}
+
+.zj-desktop-identity .zj-link-primary {
+  display: inline-block;
+}
+
+.zj-desktop-identity .zj-link-primary .zj-icon {
+  display: inline-block;
+  margin-inline-start: 4px;
+  vertical-align: -2px;
 }
 
 .zj-star-btn {
@@ -794,6 +805,11 @@ button.zj-job-label:is(:hover, :focus-visible) {
 }
 
 @container (max-width: 780px) {
+  .zj-desktop-identity {
+    gap: 8px;
+    padding-right: 8px;
+  }
+
   .zj-desktop-card {
     --latest-width: 178px;
     --actions-width: 140px;
