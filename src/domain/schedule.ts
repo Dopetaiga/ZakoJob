@@ -27,7 +27,7 @@ function getScheduleEntry(job: Job, node: FlowNode): JobScheduleEntry | undefine
       return {
         ...source, kind: node.kind, label: node.round.trim() || '面试',
         when: node.scheduledAt, active: following && node.status === 'pending',
-        status: node.status === 'pending' ? '待面试' : '已面',
+        status: node.status === 'pending' ? '待面试' : node.passedBy ? '已通过' : '已面',
       };
     case 'assessment':
       if (!node.deadline) return;
