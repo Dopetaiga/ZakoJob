@@ -6,6 +6,7 @@
     "subject": "折星雾盒工坊｜视频面试邀请",
     "from": "invite@mistbox.example.test",
     "sentAt": "2031-04-07T02:15:00Z",
+    "dateHeader": "Mon, 07 Apr 2031 10:15:00 +0800",
     "parts": [
       {
         "type": "text/html",
@@ -20,6 +21,7 @@
     "subject": "折星雾盒工坊｜视频面试邀请",
     "from": "invite@mistbox.example.test",
     "sentAt": "2031-04-07T03:40:00Z",
+    "dateHeader": "Mon, 07 Apr 2031 11:40:00 +0800",
     "parts": [
       {
         "type": "text/html",
@@ -34,6 +36,7 @@
     "subject": "折星雾盒工坊｜视频面试满意度问卷",
     "from": "feedback@mistbox.example.test",
     "sentAt": "2031-04-10T08:10:00Z",
+    "dateHeader": "Thu, 10 Apr 2031 16:10:00 +0800",
     "parts": [
       {
         "type": "text/html",
@@ -48,6 +51,7 @@
     "subject": "关于面试时间调整",
     "from": "candidate@inbox.example.test",
     "sentAt": "2031-04-14T01:05:00Z",
+    "dateHeader": "Mon, 14 Apr 2031 09:05:00 +0800",
     "parts": [
       {
         "type": "text/plain",
@@ -66,6 +70,7 @@
     "subject": "回复：关于面试时间调整",
     "from": "coordination@mistbox.example.test",
     "sentAt": "2031-04-14T01:50:00Z",
+    "dateHeader": "Mon, 14 Apr 2031 09:50:00 +0800",
     "parts": [
       {
         "type": "text/plain",
@@ -84,6 +89,7 @@
     "subject": "回复：关于面试时间调整",
     "from": "candidate@inbox.example.test",
     "sentAt": "2031-04-14T02:10:00Z",
+    "dateHeader": "Mon, 14 Apr 2031 10:10:00 +0800",
     "parts": [
       {
         "type": "text/plain",
@@ -102,6 +108,7 @@
     "subject": "回复：关于面试时间调整",
     "from": "coordination@mistbox.example.test",
     "sentAt": "2031-04-14T02:45:00Z",
+    "dateHeader": "Mon, 14 Apr 2031 10:45:00 +0800",
     "parts": [
       {
         "type": "text/plain",
@@ -120,10 +127,124 @@
     "subject": "折星雾盒工坊｜视频面试邀请",
     "from": "relay@inbox.example.test",
     "sentAt": "2031-04-15T05:20:00Z",
+    "dateHeader": "Tue, 15 Apr 2031 13:20:00 +0800",
     "parts": [
       {
         "type": "text/plain",
         "text": "自动转发测试。此信仅用于检查标题过滤规则和转发通道，未安排面试。"
+      }
+    ]
+  },
+  {
+    "id": "mail-i",
+    "thread": "thread-a",
+    "direction": "incoming",
+    "subject": "折星雾盒工坊｜视频面试改期确认",
+    "from": "invite@mistbox.example.test",
+    "sentAt": "2031-04-08T06:20:00Z",
+    "dateHeader": "Tue, 08 Apr 2031 14:20:00 +0800",
+    "parts": [
+      {
+        "type": "text/html",
+        "text": "<html><body><a href=\"https://about.example.test/studio\"><img src=\"https://assets.example.test/mistbox/banner.png\" alt=\"工坊介绍\"></a><p>你好，你在折星雾盒工坊应聘的云图编辑器开发岗位视频面试原定于 2031-04-10 14:30 北京时间，现已确认调整为 2031-04-12 10:00 北京时间。</p><p>原会议链接已失效，请务必使用下方新链接进入面试。</p><p><a href=\"https://portal.example.test/confirm/cloud-new\">确认新时间</a></p><p><a href=\"https://rooms.example.test/join/cloud-new\">进入新视频面试</a></p><p>如需进一步说明，请参考<a href=\"https://guide.example.test/change\">改期说明</a>。</p></body></html>"
+      }
+    ]
+  },
+  {
+    "id": "mail-j",
+    "thread": "thread-b",
+    "direction": "incoming",
+    "subject": "折星雾盒工坊｜视频面试改期确认",
+    "from": "invite@mistbox.example.test",
+    "sentAt": "2031-04-08T09:15:00Z",
+    "dateHeader": "Tue, 08 Apr 2031 02:15:00 -0700",
+    "parts": [
+      {
+        "type": "text/plain",
+        "text": "你好，你在折星雾盒工坊应聘的图形工具测试岗位视频面试原定于洛杉矶当地时间 2031-04-11 16:00（America/Los_Angeles），现已确认改期至 2031-04-12 17:30（America/Los_Angeles）。\n\n原视频面试链接保持沿用，请继续使用此前邀请邮件中的会议入口进入。\n\n常见问题：https://guide.example.test/help"
+      },
+      {
+        "type": "text/html",
+        "text": "<html><body><p>你好，你在折星雾盒工坊应聘的图形工具测试岗位视频面试原定于洛杉矶当地时间 2031-04-11 16:00（America/Los_Angeles），现已确认改期至 2031-04-12 17:30（America/Los_Angeles）。</p><p>原视频面试链接保持沿用，请继续使用此前邀请邮件中的会议入口进入。</p><p>如有疑问请查看<a href=\"https://guide.example.test/help\">常见问题</a>。</p></body></html>"
+      }
+    ]
+  },
+  {
+    "id": "mail-k",
+    "thread": "thread-f",
+    "direction": "incoming",
+    "subject": "青柚声景科技｜二面时间调整通知",
+    "from": "hr@pomelo.example.test",
+    "sentAt": "2031-04-11T05:00:00Z",
+    "dateHeader": "Fri, 11 Apr 2031 13:00:00 +0800",
+    "parts": [
+      {
+        "type": "text/html",
+        "text": "<html><body><p>你好，你在青柚声景科技应聘的音频引擎研发岗位二面视频面试原定于 2031-04-15 10:00 北京时间，现已调整为 2031-04-16 14:00 北京时间，请准时参加。</p><p><a href=\"https://portal.example.test/confirm/pomelo-second\">确认收到</a></p><p><a href=\"https://guide.example.test/pomelo-faq\">面试须知</a></p></body></html>"
+      }
+    ]
+  },
+  {
+    "id": "mail-l",
+    "thread": "thread-g",
+    "direction": "incoming",
+    "subject": "青柚声景科技｜现场面试邀请",
+    "from": "hr@pomelo.example.test",
+    "sentAt": "2031-04-09T03:00:00Z",
+    "dateHeader": "Wed, 09 Apr 2031 11:00:00 +0800",
+    "parts": [
+      {
+        "type": "text/plain",
+        "text": "你好，青柚声景科技邀请你参加声学算法工程师岗位的一面现场面试。\n面试时间：2031-04-15 10:30 北京时间\n面试地点：上海市徐汇区虚构路 88 号声景中心 B 座 12 层前台签到\n\n请携带身份证件提前 10 分钟到场。"
+      },
+      {
+        "type": "text/html",
+        "text": "<html><body><p>你好，青柚声景科技邀请你参加声学算法工程师岗位的一面现场面试。</p><table><tr><th>面试时间</th><td>2031-04-15 10:30 北京时间</td></tr><tr><th>面试地点</th><td>上海市徐汇区虚构路 88 号声景中心 B 座 12 层前台签到</td></tr></table><p>请提前查看<a href=\"https://map.example.test/pomelo-hq\">交通路线</a>并点击<a href=\"https://portal.example.test/confirm/pomelo-onsite\">确认到场</a>。</p></body></html>"
+      }
+    ]
+  },
+  {
+    "id": "mail-m",
+    "thread": "thread-h",
+    "direction": "incoming",
+    "subject": "云杉星图数据｜二面视频面试通知",
+    "from": "talent@spruce.example.test",
+    "sentAt": "2031-04-10T04:15:00Z",
+    "dateHeader": "Thu, 10 Apr 2031 12:15:00 +0800",
+    "parts": [
+      {
+        "type": "text/html",
+        "text": "<html><head><title>面试通知</title><style>body{font-family:sans-serif;}</style></head><body><script>window.__zakojobUnsafeScript = true;</script><img src=\"https://assets.example.test/spruce/logo.png\" alt=\"云杉星图数据\"><p>你好，云杉星图数据邀请你参加后续视频面试，具体安排如下：</p><table><tr><th>面试岗位</th><td>分布式存储研发</td></tr><tr><th>面试轮次</th><td>二面</td></tr><tr><th>面试时间</th><td>2031-04-18 15:00 北京时间</td></tr><tr><th>面试形式</th><td>视频面试</td></tr></table><p>请先回复行程：<a href=\"https://portal.example.test/confirm/spruce-storage\">确认参加</a> | <a href=\"https://portal.example.test/decline/spruce-storage\">无法参加</a> | <a href=\"https://portal.example.test/reschedule/spruce-storage\">申请改期</a></p><p>面试入口：<a href=\"https://meeting.example.test/room/spruce-storage\"><strong>点击进入面试间</strong></a></p><p>——<br>云杉星图数据招聘团队<br>免责声明：本邮件仅限收件人本人查阅，请勿外传。</p><p>面试结束后欢迎参与<a href=\"https://feedback.example.test/spruce-survey\">面试体验调研</a>。</p><img src=\"https://assets.example.test/spruce/footer.png\" alt=\"落款\"></body></html>"
+      }
+    ]
+  },
+  {
+    "id": "mail-n",
+    "thread": "thread-a",
+    "direction": "incoming",
+    "subject": "折星雾盒工坊｜视频面试邀请",
+    "from": "invite@mistbox.example.test",
+    "sentAt": "2031-04-07T02:21:00Z",
+    "dateHeader": "Mon, 07 Apr 2031 10:21:00 +0800",
+    "parts": [
+      {
+        "type": "text/html",
+        "text": "<html><body><a href=\"https://about.example.test/studio\"><img src=\"https://assets.example.test/mistbox/banner.png\" alt=\"工坊介绍\"></a><p>你好，折星雾盒工坊邀请你参加云图编辑器开发岗位的视频面试。</p><table><tr><th>面试时间</th><td>2031-04-10 14:30 北京时间</td></tr></table><p>请提前阅读<a href=\"https://guide.example.test/camera\">设备调试说明</a>。</p><p><a href=\"https://rooms.example.test/join/cloud\">进入视频面试</a></p><p>如需调整，请查看<a href=\"https://guide.example.test/change\">改期流程</a>。</p><img src=\"https://assets.example.test/mistbox/footer.png\" alt=\"页尾\"></body></html>"
+      }
+    ]
+  },
+  {
+    "id": "mail-o",
+    "thread": "thread-i",
+    "direction": "incoming",
+    "subject": "云杉星图数据｜视频面试邀请",
+    "from": "relay@inbox.example.test",
+    "sentAt": "2031-04-08T09:45:00Z",
+    "dateHeader": "Tue, 08 Apr 2031 17:45:00 +0800",
+    "parts": [
+      {
+        "type": "text/html",
+        "text": "<html><body><p>你好，云杉星图数据邀请你参加渲染管线开发岗位的视频面试。</p><table><tr><th>面试时间</th><td>2031-04-08 10:00 北京时间</td></tr></table><p><a href=\"https://guide.example.test/spruce-prep\">面试准备</a></p><p><a href=\"https://rooms.example.test/join/spruce-render\">进入视频面试</a></p></body></html>"
       }
     ]
   }

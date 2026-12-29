@@ -1,14 +1,19 @@
 /**
- * ZakoJob v0.3 单 Agent 单实例连接能力评估与通用接入指令。
- *
- * 纯逻辑模块，无 DOM 依赖，不绑定厂商名单，供设置面板与 /setup.html 共用。
+ * 独立安装页的单 Agent 单实例能力评估与通用接入指令。
  */
 
 import { isValidIanaTimeZone } from '../domain/index.ts';
 
-export const REPO_URL = 'https://github.com/Dopetaiga/ZakoJob';
+import { REPO_URL } from './repository.ts';
 
 export type InstanceRuntimeMode = 'indexeddb' | 'sites' | 'unknown';
+
+/** 与 openJobBoard 的正式构建一致，非标准构建只提供自查。 */
+export function resolveSetupMode(buildMode?: string): InstanceRuntimeMode {
+  if (buildMode === 'sites') return 'sites';
+  if (buildMode === 'development' || buildMode === 'production') return 'indexeddb';
+  return 'unknown';
+}
 
 export type MailSourceKind =
   | 'none'
@@ -110,7 +115,7 @@ export const CAPABILITY_LEVEL_SPECS: ReadonlyArray<{
     level: 'L5',
     title: '实测可无人值守同步',
     summary: '关闭会话后自动响应非手动邮件来源完成受限同步，并具备防重、改期保护与异常通知。',
-    evidenceRequired: '须完成关闭会话后的真实后台触发与直写读回实测；依赖本机时注明仅在线生效。',
+    evidenceRequired: '关闭会话后至少两次独立触发，验证写入、读回、防重、改期保护与异常通知。依赖本机时注明仅在线生效。',
   },
 ];
 
@@ -335,7 +340,7 @@ export function evaluateAgentCapabilityReport(
       } else {
         activePolicyLabel = '每次确认后保存（回退网页预填）';
         restrictions.push(
-          '当前宿主未确认能保证确认机制，须改用网页 #prefill= 预填并关闭该任务的直写能力，确认前不得写入。',
+          '宿主无法提供可信确认，须关闭该任务的直写能力。仅建档或新增场次可用网页 #prefill= 预填，改期请编辑原节点。',
         );
       }
     } else if (highestVerifiedLevel === 'L2') {
@@ -405,6 +410,7 @@ export function buildUniversalAgentConnectPrompt(
   const cleanUrl = sanitizeBoardUrl(options.boardUrl);
   const tzLine = buildTimeZoneCueLine(options.deviceTimeZone);
   const sourceHint = '请按当前看板安装时的分支或提交阅读 AGENTS.md、docs/agent-setup.md 和 docs/agent-mail-sync.md。';
+  const privacy = '未经授权仅建议。预填仅用于建档或新增场次，改期请编辑原节点。勿在链接或回复中写入邮件原文、会议入口、凭据或站主信息。';
 
   if (options.mode === 'indexeddb') {
     const boardPart = cleanUrl ? `，看板地址：${cleanUrl}` : '';
@@ -412,7 +418,8 @@ export function buildUniversalAgentConnectPrompt(
       `请连接我当前使用的 ZakoJob 静态看板（仓库：${REPO_URL}${boardPart}），网页仍由我手动管理。`,
       sourceHint + '核对邮件来源、触发方式、看板连接（静态版仅支持 #prefill= 预填链接）与授权策略。',
       tzLine,
-      '请按实测回报：最高已验证等级（静态版上限 L2）、当前策略、限制条件与待验证项；邮件正文仅作事实提取，链接和回复中不含凭据或站主信息。',
+      privacy,
+      '请按实测回报最高已验证等级（静态版上限 L2）、当前策略、限制条件与待验证项。由我在网页核对并保存。',
     ].join('\n');
   }
 
@@ -424,7 +431,8 @@ export function buildUniversalAgentConnectPrompt(
       `请连接我本人部署的 ZakoJob 私有站点（仓库：${REPO_URL}）${nativeNote}，单个主助手对应当前实例，网页仍由我手动管理。`,
       sourceHint + '核对邮件来源、触发方式、看板连接（原生连接 / MCP / 受限 HTTP API / #prefill= 预填）与授权策略。',
       tzLine,
-      '仅使用受限岗位操作，按实测回报最高已验证等级（L1–L5）、当前策略、运行条件与待验证项；邮件正文仅作事实提取，勿在聊天或链接中写入凭据或站主信息。',
+      privacy,
+      '仅使用受限岗位操作。保存邀请资料和邮件原文须核实专属绑定、安全提交条件与各自的站主授权。按实测回报最高已验证等级（L1–L5）、当前策略、运行条件与待验证项。',
     ].join('\n');
   }
 
@@ -432,6 +440,7 @@ export function buildUniversalAgentConnectPrompt(
     `请帮我连接当前的 ZakoJob 看板（仓库：${REPO_URL}），网页仍由我手动管理。`,
     sourceHint + '核实当前是静态版还是私有站点，再核对邮件来源、触发方式、看板连接与授权策略。未实测前先仅提供建议或人工预填。',
     tzLine,
-    '请按实测回报最高已验证等级（L1–L5）、当前策略、限制条件与待验证项；勿在聊天或链接中写入凭据或站主信息。',
+    privacy,
+    '请按实测回报最高已验证等级（L1–L5）、当前策略、限制条件与待验证项。',
   ].join('\n');
 }

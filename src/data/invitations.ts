@@ -5,10 +5,8 @@ import type {
 } from './contract.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import {
-  isInvitationEventId, possibleRepeatedInterview, sameInterviewTime, validateInvitationInput,
-} from '../domain/invitations.ts';
-import { normalizeInvitation } from '../domain/invitation-input.ts';
+import { isInvitationEventId, possibleRepeatedInterview, sameInterviewTime } from '../domain/invitations.ts';
+import { normalizeInvitation, type NormalizedInvitation } from '../domain/invitation-input.ts';
 import { updateInvitationDetail } from '../domain/invitation-detail.ts';
 import { projectDeadline } from '../domain/project-deadline.ts';
 
@@ -44,14 +42,20 @@ function validId(value: unknown): value is string {
   return typeof value === 'string' && !!value.trim();
 }
 
-function checkSave(value: unknown, nodeId: string, agent: boolean): string | null {
-  const issue = validateInvitationInput(value, agent);
-  if (issue) return issue;
-  return (value as { eventId: string }).eventId === nodeId ? '来信须使用独立于面试节点的标识。' : null;
+type ParsedInvitation =
+  | { ok: true; invitation?: NormalizedInvitation }
+  | { ok: false; message: string };
+
+function parseSave(value: unknown, nodeId: string, agent: boolean): ParsedInvitation {
+  const result = normalizeInvitation(value, agent ? 'agent' : 'manual');
+  if (result.ok && result.invitation.eventId === nodeId) {
+    return { ok: false, message: '来信须使用独立于面试节点的标识。' };
+  }
+  return result;
 }
 
-export function validateInvitationCommand(value: unknown): string | null {
-  const invalid = '请核对邀请操作、岗位、面试和版本。';
+function parseInvitationCommand(value: unknown): ParsedInvitation {
+  const invalid = { ok: false, message: '请核对邀请操作、岗位、面试和版本。' } as const;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid;
   const command = value as Record<string, unknown>;
   const { jobId, nodeId, expectedVersion, kind } = command;
@@ -62,23 +66,35 @@ export function validateInvitationCommand(value: unknown): string | null {
   else if (kind === 'delete-message' && isInvitationEventId(command.eventId)) keys.push('eventId');
   else if (kind !== 'clear-invitation') return invalid;
   if (Object.keys(command).some(k => !keys.includes(k))) return invalid;
-  return kind === 'save-invitation' ? checkSave(command.invitation, nodeId, false) : null;
+  return kind === 'save-invitation' ? parseSave(command.invitation, nodeId, false) : { ok: true };
+}
+
+function parseExtension(command: JobCommand, agent: boolean): ParsedInvitation {
+  const log = command.kind === 'log-step' && command.step?.kind === 'interview';
+  const edit = command.kind === 'update-step' && command.payload?.targetKind === 'interview';
+  if ('confirmInvitationDeletion' in command && command.confirmInvitationDeletion !== undefined &&
+      (command.kind !== 'remove-latest-step' || typeof command.confirmInvitationDeletion !== 'boolean' || agent)) {
+    return { ok: false, message: '请核对撤回邀请的确认范围。' };
+  }
+  if ('keepEntry' in command && command.keepEntry !== undefined && (!edit || typeof command.keepEntry !== 'boolean')) {
+    return { ok: false, message: '只能在更正面试时明确沿用入口。' };
+  }
+  if ('invitation' in command && command.invitation !== undefined) {
+    if (!log && !edit) return { ok: false, message: '只有登记或更正面试可以附带邀请。' };
+    return parseSave(command.invitation, command.nodeId, agent);
+  }
+  return { ok: true };
+}
+
+export function validateInvitationCommand(value: unknown): string | null {
+  const result = parseInvitationCommand(value);
+  return result.ok ? null : result.message;
 }
 
 /** 与普通岗位命令的结构校验一起调用。不能让非面试写入静默忽略邀请。 */
 export function validateInvitationExtension(command: JobCommand, agent = false): string | null {
-  const log = command.kind === 'log-step' && command.step?.kind === 'interview';
-  const edit = command.kind === 'update-step' && command.payload?.targetKind === 'interview';
-  if ('confirmInvitationDeletion' in command && (command.kind !== 'remove-latest-step' ||
-      typeof command.confirmInvitationDeletion !== 'boolean' || agent)) return '请核对撤回邀请的确认范围。';
-  if ('keepEntry' in command && (!edit || typeof command.keepEntry !== 'boolean')) {
-    return '只能在更正面试时明确沿用入口。';
-  }
-  if ('invitation' in command && command.invitation !== undefined) {
-    if (!log && !edit) return '只有登记或更正面试可以附带邀请。';
-    return checkSave(command.invitation, command.nodeId, agent);
-  }
-  return null;
+  const result = parseExtension(command, agent);
+  return result.ok ? null : result.message;
 }
 
 function isPrivateCommand(command: InvitationChange['command']): command is InvitationCommand {
@@ -154,13 +170,13 @@ export function applyInvitationChange(change: InvitationChange): InvitationChang
   if (agent && (standalone || (command.kind !== 'log-step' && command.kind !== 'update-step'))) {
     return reject('助手只能随新面试或明确改期提交邀请。');
   }
-  const issue = standalone
-    ? validateInvitationCommand(command)
-    : validateInvitationExtension(command, !!agent);
-  if (issue) return reject(issue);
+  const parsed = standalone ? parseInvitationCommand(command) : parseExtension(command, !!agent);
+  if (!parsed.ok) return reject(parsed.message);
 
-  const unchanged = { ok: true, job: change.job, detail, events: [], withdrawn: false, replay: false } as const;
-  if (!('nodeId' in command) && command.kind !== 'remove-latest-step') return { ...unchanged, events: [] };
+  const unchanged: InvitationChangeResult = {
+    ok: true, job: change.job, detail, events: [], withdrawn: false, replay: false,
+  };
+  if (!('nodeId' in command) && command.kind !== 'remove-latest-step') return unchanged;
   const removing = command.kind === 'remove-latest-step';
   const nodeId = removing ? command.expectedLastNodeId : command.nodeId;
   const target = { jobId, nodeId };
@@ -169,12 +185,12 @@ export function applyInvitationChange(change: InvitationChange): InvitationChang
 
   const before = previous?.flow.find(node => node.id === nodeId);
   const after = change.job.flow.find(node => node.id === nodeId);
-  const input = 'invitation' in command ? command.invitation : undefined;
+  const input = parsed.invitation;
   const existing = input && events.find(event => event.eventId === input.eventId);
   if (existing) {
-    if (isInvitationReplay(existing, command, agent) && before?.kind === 'interview' && detail &&
+    if (isInvitationReplay(existing, command, agent) && previous && before?.kind === 'interview' && detail &&
         (!input.message || detail.messages.some(message => message.eventId === input.eventId))) {
-      return { ...unchanged, job: previous!, replay: true, events: [] };
+      return { ...unchanged, job: previous, replay: true };
     }
     return reject('该来源已删除、内容不一致或保存结果无法确认，请核对。');
   }
@@ -199,7 +215,7 @@ export function applyInvitationChange(change: InvitationChange): InvitationChang
   }
   if (after?.kind !== 'interview') {
     if (standalone || input || detail) return reject('请核对邀请对应的面试节点。');
-    return { ...unchanged, events: [] };
+    return unchanged;
   }
   if (command.kind === 'delete-message') {
     return clearMessage(job, detail, events.find(event => event.eventId === command.eventId));
@@ -223,15 +239,13 @@ export function applyInvitationChange(change: InvitationChange): InvitationChang
   }
 
   const source = agent ? 'agent' : 'manual';
-  const normalized = input && normalizeInvitation(input, source);
-  if (normalized && !normalized.ok) return reject(normalized.message);
-  const message = normalized?.invitation.message;
+  const message = input?.message;
   const messageKey = message && messageFingerprint(message);
   if (agent && messageKey && events.some(event => sameTarget(event, target) &&
       event.message === 'saved' && event.messageFingerprint === messageKey)) {
     return reject('来信可能已保存，请核对来源标识。');
   }
-  const result = updateInvitationDetail(target, detail, prior, after, normalized?.invitation, source,
+  const result = updateInvitationDetail(target, detail, prior, after, input, source,
     command.kind === 'update-step' && command.keepEntry === true);
   if (!result.ok) return reject(result.message);
   const updates: InvitationEvent[] = [];

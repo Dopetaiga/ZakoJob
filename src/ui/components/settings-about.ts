@@ -5,12 +5,32 @@ import type {
   PreferenceScope,
   PreferencesPatch,
 } from '../../data/contract.ts';
+import { REPO_URL } from '../../setup/repository.ts';
 import { captureFocusKey, restoreFocusKey } from '../focus.ts';
 import { normalizeBoardLayout, resolveEffectiveLayout } from '../format.ts';
 import { createIcon } from '../icons.ts';
 
 export interface AboutMiSansOptions {
   openByDefault?: boolean;
+}
+
+function createAboutLinks(): HTMLElement {
+  const links = document.createElement('nav');
+  links.className = 'zj-about-links';
+  links.setAttribute('aria-label', '关于与安装引导');
+
+  const setup = document.createElement('a');
+  setup.href = './setup.html';
+  setup.textContent = '关于与安装引导';
+  setup.dataset.action = 'open-setup-guide';
+
+  const repo = document.createElement('a');
+  repo.href = REPO_URL;
+  repo.target = '_blank';
+  repo.rel = 'noopener noreferrer';
+  repo.textContent = '项目仓库';
+  links.append(setup, repo);
+  return links;
 }
 
 /**
@@ -352,8 +372,9 @@ export function createBackupPanel(
 
     const desc = document.createElement('p');
     desc.className = 'zj-settings-desc';
+    desc.id = 'zj-backup-scope';
     desc.textContent =
-      '导出包含全部岗位记录。仅空看板可以导入备份，旧版布局偏好不会改变当前页面。';
+      '导出全部岗位、进展和偏好。邀请资料、会议入口、邮件原文和授权不会随岗位迁移。仅空看板可导入。';
 
     const btnRow = document.createElement('div');
     btnRow.className = 'zj-backup-actions';
@@ -363,6 +384,7 @@ export function createBackupPanel(
     exportBtn.className = 'zj-btn';
     exportBtn.dataset.action = 'export-backup';
     exportBtn.dataset.focusKey = 'backup-export';
+    exportBtn.setAttribute('aria-describedby', desc.id);
     exportBtn.disabled = busy;
     exportBtn.textContent = busy ? '处理中…' : '导出备份';
     exportBtn.addEventListener('click', async () => {
@@ -410,9 +432,8 @@ export function createBackupPanel(
         const res = await current.onImport(text);
         feedbackText = res.message;
         feedbackIsError = !res.ok;
-      } catch (err) {
-        feedbackText =
-          err instanceof Error ? err.message : '读取备份文件失败。';
+      } catch {
+        feedbackText = '读取备份文件失败，请检查文件后重试。';
         feedbackIsError = true;
       } finally {
         busy = false;
@@ -458,6 +479,7 @@ export interface SettingsDialogOptions {
   sections?: readonly HTMLElement[];
   installGuide?: InstallGuideOptions;
   aboutOpenByDefault?: boolean;
+  onOpen?: () => void;
   onClose?: () => void;
 }
 
@@ -472,7 +494,7 @@ export function createSettingsDialog(
   options: SettingsDialogOptions = {},
 ): SettingsDialogHandle {
   const dialog = document.createElement('dialog');
-  dialog.className = 'zj-dialog';
+  dialog.className = 'zj-dialog zj-settings-dialog';
   dialog.setAttribute('aria-label', options.title ?? '设置');
 
   let lastTrigger: HTMLElement | null = null;
@@ -501,6 +523,7 @@ export function createSettingsDialog(
     body.append(createInstallGuideBlock(options.installGuide));
   }
   body.append(
+    createAboutLinks(),
     createAboutMiSansBlock({ openByDefault: options.aboutOpenByDefault ?? true }),
   );
 
@@ -515,6 +538,7 @@ export function createSettingsDialog(
   dialog.append(heading, body, actions);
 
   const close = (): void => {
+    window.removeEventListener('pagehide', close);
     if (dialog.open) {
       dialog.close();
     }
@@ -545,11 +569,14 @@ export function createSettingsDialog(
       lastTrigger = trigger ?? null;
       if (!dialog.open) {
         dialog.showModal();
+        window.addEventListener('pagehide', close);
+        options.onOpen?.();
       }
       closeBtn.focus({ preventScroll: true });
     },
     close,
     destroy() {
+      if (dialog.open) close();
       closeBtn.removeEventListener('click', close);
       doneBtn.removeEventListener('click', close);
       dialog.removeEventListener('click', onBackdropClick);

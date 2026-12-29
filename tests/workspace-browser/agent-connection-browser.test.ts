@@ -1,11 +1,4 @@
-/**
- * 3.3 / 3.4 真实浏览器（Playwright msedge）端到端验收：
- * - 静态版正式工作台（IndexedDB）：首页直达岗位、设置内「连接 AI 助手」、320px 零溢出与 44px 触控、
- *   键盘焦点闭环与归还、剪贴板不可用手工选中回退、URL 去 query/hash 且无凭据泄露；
- * - 私有站点正式工作台（Sites 构建 + Miniflare 隔离 D1）：首页直达岗位、不伪称已直写、
- *   复制内容不含站主标识/凭据/私有域名、320px 零溢出与键盘焦点闭环；
- * - setup.html 引导页与未知环境组件：四项组合 + L1–L5 + 六类口径、320px、键盘与剪贴板回退。
- */
+/** 静态、私有与未知构建上的安装引导，使用隔离的浏览器和本地 Miniflare。 */
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -13,9 +6,10 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { chromium, type Browser } from '@playwright/test';
+import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { Miniflare } from 'miniflare';
 import { build, createServer, preview, type PreviewServer } from 'vite';
+import type { InvitationPolicy, InvitationPolicyCommand } from '../../src/data/contract.ts';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 const FICTIONAL_OWNER_ID = 'fictional-owner-guide-check-999';
@@ -34,6 +28,20 @@ const MIME_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
+// 在单独的浏览器上下文中记录复制内容，避免读取或覆盖用户的剪贴板。
+async function stubClipboard(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        async writeText(text: string) { copied = text; },
+        async readText() { return copied; },
+      },
+    });
+  });
+}
+
 function assertNoSecrets(text: string): void {
   assert.equal(text.includes(FICTIONAL_OWNER_ID), false, '不得包含站主标识');
   assert.equal(text.includes(FICTIONAL_AGENT_TOKEN), false, '不得包含 Agent Token');
@@ -42,7 +50,7 @@ function assertNoSecrets(text: string): void {
   assert.equal(/#prefill=[A-Za-z0-9_-]{8,}/.test(text), false, '不得包含预填载荷');
 }
 
-describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装引导页', () => {
+describe('设置、导出隐私提示与独立安装引导页', () => {
   let tempDir: string;
   let staticOutDir: string;
   let sitesClientDir: string;
@@ -182,167 +190,216 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
     }
   });
 
-  it('静态版：首页直达岗位、设置内仅人工预填、无厂商菜单、URL 去 query/hash、320px 触控与键盘焦点及剪贴板回退', async () => {
-    const context = await browser.newContext({
-      viewport: { width: 1280, height: 860 },
-      permissions: ['clipboard-read', 'clipboard-write'],
+  for (const mode of ['indexeddb', 'sites'] as const) {
+    it(`${mode} 首页直达岗位，设置只保留日常操作，安装页按构建生成指令`, async () => {
+      const context = await browser.newContext({ viewport: { width: 320, height: 740 } });
+      await stubClipboard(context);
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (err) => errors.push(err.message));
+      const isStatic = mode === 'indexeddb';
+      const base = isStatic ? staticBaseUrl : sitesBaseUrl;
+      const decoy = `?mode=${isStatic ? 'sites' : 'indexeddb'}&token=should_strip&verified=true#agent`;
+      try {
+        await page.goto(base + decoy);
+        await page.getByRole('heading', { name: '还没有记录岗位' }).waitFor();
+        const settings = page.getByRole('button', { name: '设置', exact: true });
+        await settings.focus();
+        await page.keyboard.press('Enter');
+        const dialog = page.getByRole('dialog', { name: '设置' });
+        const setup = dialog.getByRole('link', { name: '关于与安装引导' });
+        const repo = dialog.getByRole('link', { name: '项目仓库' });
+        await setup.waitFor();
+        assert.equal(await setup.getAttribute('href'), './setup.html');
+        assert.equal(await repo.getAttribute('href'), 'https://github.com/Dopetaiga/ZakoJob');
+        assert.match((await repo.getAttribute('rel'))!, /noreferrer/);
+        assert.equal(await dialog.locator('details[open]').count(), 0);
+        assert.equal(await dialog.locator('[data-action="copy-agent-connect-prompt"]').count(), 0);
+        const text = await dialog.textContent() ?? '';
+        assert.doesNotMatch(text, /连接 AI 助手|复制连接指令|L[1-5]|#prefill=|should_strip/);
+        assert.match(text, /安装到主屏幕/);
+        assert.match(text, /MiSans/);
+        assertNoSecrets(text);
+        const exportBtn = dialog.getByRole('button', { name: '导出备份' });
+        const scope = await exportBtn.getAttribute('aria-describedby');
+        const hint = dialog.locator(`#${scope}`);
+        assert.equal(await hint.isVisible(), true);
+        assert.match(await hint.innerText(), /邀请资料.*会议入口.*邮件原文.*授权.*不会随岗位迁移/);
+        assert.equal(await hint.evaluate((el) => el.getBoundingClientRect().bottom <=
+          document.querySelector('[data-action="export-backup"]')!.getBoundingClientRect().top), true);
+        assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+        for (const target of [setup, repo, exportBtn]) {
+          const box = await target.boundingBox();
+          assert.ok(box && box.width >= 44 && box.height >= 44);
+        }
+        if (isStatic) assert.equal(await dialog.getByRole('region', { name: '隐私' }).count(), 0);
+        await setup.focus();
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal(await settings.evaluate(el => document.activeElement === el), true);
+        await settings.click();
+        await setup.click();
+        await page.waitForURL(base + 'setup.html');
+        await page.goto(base + 'setup.html' + decoy);
+        const card = page.locator('[data-prompt-id="connect"]');
+        await card.waitFor();
+        assert.equal(await card.getAttribute('data-instance-mode'), mode);
+        assert.equal(await card.locator('select').count(), 0);
+        assert.match(await card.innerText(), isStatic ? /当前浏览器.*核对并保存/ : /设置 → 隐私.*两项默认关闭/);
+        const copyBtn = card.getByRole('button', { name: '复制连接指令' });
+        await copyBtn.focus();
+        await page.keyboard.press('Enter');
+        await card.getByRole('status').filter({ hasText: '已复制' }).waitFor();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        assert.equal(copied, await card.locator('code').textContent());
+        assert.equal(copied.includes(base), isStatic);
+        assert.match(copied, isStatic ? /静态版上限 L2/ : /专属绑定/);
+        assert.doesNotMatch(copied, /setup\.html|should_strip|#agent|优先检查|已接入|已授权/);
+        assertNoSecrets(copied);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth), true);
+        assert.deepEqual(errors, []);
+      } finally {
+        await context.close();
+      }
     });
-    const page = await context.newPage();
-    const errors: string[] = [];
-    page.on('pageerror', (err) => errors.push(err.message));
+  }
 
+  it('未验证能力时隐藏授权，失败可重试，迟到的旧权限不能覆盖新会话', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    const setting = page.getByRole('button', { name: '设置', exact: true });
+    const privacy = page.getByRole('region', { name: '隐私' });
+    let reads = 0;
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    const policy: InvitationPolicy = {
+      version: 1, mode: 'suggest', bound: false, available: false,
+      allowFields: false, allowMessage: false,
+    };
+    await page.route('**/api/board/invitation-policy', async route => {
+      const read = ++reads;
+      if (read === 1) return route.fulfill({ status: 503, json: { message: FICTIONAL_AGENT_TOKEN } });
+      if (read === 2) {
+        await delay;
+        return route.fulfill({ json: { policy: { ...policy, available: true, bound: true } } });
+      }
+      await route.fulfill({ json: { policy } });
+    });
     try {
-      // 携带敏感查询参数与片段进入首页：首页仍直达看板，且复制内容不得带入查询/片段
-      const dirtyUrl = `${staticBaseUrl}?token=leak_query_value#some-fragment`;
-      await page.goto(dirtyUrl, { waitUntil: 'networkidle' });
+      await page.goto(sitesBaseUrl + '?bound=true&allowMessage=true');
       await page.getByRole('heading', { name: '还没有记录岗位' }).waitFor();
-
-      // 键盘打开设置
-      const settingsBtn = page.locator('[data-action="open-settings"]');
-      await settingsBtn.focus();
-      await page.keyboard.press('Enter');
-
-      const dialog = page.locator('dialog[open]');
-      await dialog.waitFor();
-
-      const section = dialog.locator('.zj-agent-connect[data-instance-mode="indexeddb"]');
-      await section.waitFor();
-      assert.equal(await section.locator('select').count(), 0, '不得包含厂商下拉菜单');
-
-      // 键盘展开「连接 AI 助手」
-      const summary = section.locator('[data-action="toggle-agent-connect"]');
-      await summary.focus();
-      await page.keyboard.press('Enter');
-      await section.locator('[data-agent-connect-prompt="indexeddb"]').waitFor({ state: 'visible' });
-
-      const sectionText = (await section.textContent()) ?? '';
-      assert.ok(sectionText.includes('静态版 · 人工预填'));
-      assert.ok(sectionText.includes('#prefill='));
-      assert.equal(sectionText.includes('leak_query_value'), false);
-      assert.equal(sectionText.includes('some-fragment'), false);
-      assert.equal(sectionText.includes('不伪造'), false);
-
-      // 正常剪贴板复制
-      const copyBtn = section.locator('[data-action="copy-agent-connect-prompt"]');
-      await copyBtn.focus();
-      await page.keyboard.press('Enter');
-      const status = section.locator('[role="status"]');
-      await status.waitFor({ state: 'visible' });
-      assert.equal(await status.getAttribute('data-copy-status'), 'copied');
-
-      const copiedText = await page.evaluate(() => navigator.clipboard.readText());
-      assert.ok(copiedText.includes('https://github.com/Dopetaiga/ZakoJob'));
-      assert.ok(copiedText.includes(staticBaseUrl));
-      assert.equal(copiedText.includes('leak_query_value'), false);
-      assert.equal(copiedText.includes('some-fragment'), false);
-      assertNoSecrets(copiedText);
-
-      // 模拟剪贴板完全不可用：应进入手工选中回退并保持焦点在弹窗内
-      await page.evaluate(`(() => {
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: {
-            writeText() { return Promise.reject(new Error('Clipboard blocked')); },
-          },
-        });
-        document.execCommand = function () { return false; };
-      })()`);
-      await copyBtn.focus();
-      await page.keyboard.press('Enter');
-      assert.equal(await status.getAttribute('data-copy-status'), 'manual-select');
-      const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '');
-      assert.ok(selectedText.includes('https://github.com/Dopetaiga/ZakoJob'));
-      const activeInsideDialog = await page.evaluate(() =>
-        Boolean(document.querySelector('dialog[open]')?.contains(document.activeElement)),
-      );
-      assert.equal(activeInsideDialog, true, '剪贴板回退后焦点仍应留在设置弹窗内');
-
-      // 切换 320px 手机视口：零横向溢出、全部交互触控 >= 44px
-      await page.setViewportSize({ width: 320, height: 740 });
-      const layoutCheck = await page.evaluate(() => {
-        const docOverflow =
-          document.documentElement.scrollWidth > document.documentElement.clientWidth;
-        const dlg = document.querySelector('dialog[open]') as HTMLElement;
-        const dlgOverflow = dlg.scrollWidth > dlg.clientWidth + 1;
-        const summaryH = dlg
-          .querySelector('.zj-agent-connect-summary')!
-          .getBoundingClientRect().height;
-        const copyH = dlg
-          .querySelector('.zj-agent-connect-copy-btn')!
-          .getBoundingClientRect().height;
-        const linkH = dlg
-          .querySelector('.zj-agent-connect-link')!
-          .getBoundingClientRect().height;
-        return { docOverflow, dlgOverflow, summaryH, copyH, linkH };
-      });
-      assert.equal(layoutCheck.docOverflow, false, '320px 整页不得横向溢出');
-      assert.equal(layoutCheck.dlgOverflow, false, '320px 设置弹窗不得横向溢出');
-      assert.ok(layoutCheck.summaryH >= 44, `summary 高度应 >= 44px，实际 ${layoutCheck.summaryH}`);
-      assert.ok(layoutCheck.copyH >= 44, `复制按钮高度应 >= 44px，实际 ${layoutCheck.copyH}`);
-      assert.ok(layoutCheck.linkH >= 44, `说明链接高度应 >= 44px，实际 ${layoutCheck.linkH}`);
-
-      // Escape 关闭设置并归还焦点到设置按钮
+      assert.equal(reads, 0);
+      await setting.click();
+      await privacy.getByText(/无法读取本站权限/).waitFor();
+      assertNoSecrets(await privacy.innerText());
+      const waiting = page.waitForRequest('**/api/board/invitation-policy');
+      await privacy.getByRole('button', { name: '重新读取权限' }).click();
+      await waiting;
       await page.keyboard.press('Escape');
-      await dialog.waitFor({ state: 'hidden' });
-      const returnedToSettings = await page.evaluate(
-        () => document.activeElement?.getAttribute('data-action') === 'open-settings',
-      );
-      assert.equal(returnedToSettings, true, '关闭设置后焦点应回到设置按钮');
-      assert.equal(errors.length, 0, errors.join('; '));
+      await setting.click();
+      await privacy.getByText('邀请写入不可用').waitFor();
+      const late = page.waitForResponse('**/api/board/invitation-policy');
+      release();
+      await (await late).finished();
+      await page.waitForLoadState('networkidle');
+      assert.equal(reads, 3);
+      assert.equal(await privacy.locator('input, select, button').count(), 0);
+      assert.match(await privacy.innerText(), /邀请写入不可用/);
     } finally {
-      await context.close();
+      release();
+      await page.close();
     }
   });
 
-  it('私有站点（Miniflare D1）：首页直达岗位、不提前声称直写、复制内容不含站主标识/凭据/私有域名且 320px 合规', async () => {
-    const context = await browser.newContext({
-      viewport: { width: 320, height: 740 },
-      permissions: ['clipboard-read', 'clipboard-write'],
+  it('授权冲突和丢回包时重读真实范围，不重放、不回显请求或错误文本', async () => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+    page.setDefaultTimeout(5000);
+    const privacy = page.getByRole('region', { name: '隐私' });
+    const fields = privacy.getByRole('checkbox', { name: '保存邀请资料' });
+    const message = privacy.getByRole('checkbox', { name: '保存邮件原文' });
+    const save = privacy.getByRole('button', { name: '保存隐私设置' });
+    const writes: InvitationPolicyCommand[] = [];
+    const policy: InvitationPolicy = {
+      version: 4, mode: 'direct', bound: true, available: true, allowFields: true, allowMessage: false,
+    };
+    await page.route('**/api/board/invitation-policy', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { policy } });
+      writes.push(route.request().postDataJSON());
+      policy.version++;
+      if (writes.length === 1) {
+        policy.allowFields = false;
+        return route.fulfill({ status: 409, json: {
+          status: 'rejected', failure: { reason: 'conflict', message: FICTIONAL_AGENT_TOKEN },
+        } });
+      }
+      policy.allowMessage = true;
+      await route.abort();
     });
-    const page = await context.newPage();
-    const errors: string[] = [];
-    page.on('pageerror', (err) => errors.push(err.message));
-
     try {
-      await page.goto(`${sitesBaseUrl}?token=private_query#sec`, { waitUntil: 'networkidle' });
-      await page.getByRole('heading', { name: '还没有记录岗位' }).waitFor();
-
-      await page.locator('[data-action="open-settings"]').click();
-      const dialog = page.locator('dialog[open]');
-      const section = dialog.locator('.zj-agent-connect[data-instance-mode="sites"]');
-      await section.waitFor();
-      assert.equal(await section.locator('select').count(), 0);
-
-      await section.locator('[data-action="toggle-agent-connect"]').click();
-      const sectionText = (await section.textContent()) ?? '';
-      assert.ok(sectionText.includes('私有站点 · 待连接'));
-      assert.ok(sectionText.includes('完成实测前暂不启用直写'));
-      assert.equal(sectionText.includes('private_query'), false);
-      assertNoSecrets(sectionText);
-
-      await section.locator('[data-action="copy-agent-connect-prompt"]').click();
-      const copied = await page.evaluate(() => navigator.clipboard.readText());
-      assert.ok(copied.includes('https://github.com/Dopetaiga/ZakoJob'));
-      assert.equal(copied.includes('127.0.0.1'), false, '私有站复制指令默认不附带私有站点地址');
-      assertNoSecrets(copied);
-
-      const noOverflow = await page.evaluate(() => {
-        const dlg = document.querySelector('dialog[open]') as HTMLElement;
-        return (
-          document.documentElement.scrollWidth <= document.documentElement.clientWidth &&
-          dlg.scrollWidth <= dlg.clientWidth + 1
-        );
-      });
-      assert.equal(noOverflow, true, '私有站点 320px 设置弹窗不得横向溢出');
-
-      await page.keyboard.press('Escape');
-      const returned = await page.evaluate(
-        () => document.activeElement?.getAttribute('data-action') === 'open-settings',
-      );
-      assert.equal(returned, true);
-      assert.equal(errors.length, 0, errors.join('; '));
+      await page.goto(sitesBaseUrl);
+      await page.getByRole('button', { name: '设置', exact: true }).click();
+      await fields.waitFor();
+      assert.equal(await fields.isChecked(), true);
+      assert.equal(await message.isChecked(), false);
+      await message.check();
+      await save.click();
+      await privacy.getByText(/本次修改未保存/).waitFor();
+      assert.equal(await fields.isChecked(), false);
+      assert.equal(await message.isChecked(), false);
+      assert.equal(await save.isDisabled(), true);
+      assertNoSecrets(await privacy.innerText());
+      await message.check();
+      await save.click();
+      await privacy.getByText(/未确认是否保存/).waitFor();
+      assert.equal(await fields.isChecked(), false);
+      assert.equal(await message.isChecked(), true);
+      assert.deepEqual(writes, [
+        { action: 'update', expectedVersion: 4, mode: 'direct', allowFields: true, allowMessage: true },
+        { action: 'update', expectedVersion: 5, mode: 'direct', allowFields: false, allowMessage: true },
+      ]);
     } finally {
-      await context.close();
+      await page.close();
+    }
+  });
+
+  it('关闭后迟到的绑定密钥不会在重开的设置里出现', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    let attempts = 0;
+    const policy: InvitationPolicy = {
+      version: 0, mode: 'suggest', bound: false, available: true, allowFields: false, allowMessage: false,
+    };
+    await page.route('**/api/board/invitation-policy', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { policy } });
+      attempts++;
+      await delay;
+      policy.version = 1;
+      policy.bound = true;
+      await route.fulfill({ json: { status: 'confirmed', policy, credential: 'b'.repeat(64) } });
+    });
+    try {
+      await page.goto(sitesBaseUrl);
+      const setting = page.getByRole('button', { name: '设置', exact: true });
+      await setting.click();
+      const privacy = page.getByRole('region', { name: '隐私' });
+      const bind = privacy.getByRole('button', { name: '绑定专属助手' });
+      const request = page.waitForRequest(r => r.method() === 'PUT');
+      await bind.click();
+      await request;
+      assert.equal(await bind.isDisabled(), true);
+      await page.keyboard.press('Escape');
+      await setting.click();
+      await privacy.getByText(/正在读取/).waitFor();
+      release();
+      await privacy.getByText(/已绑定 · 仅建议/).waitFor();
+      assert.equal(await privacy.getByLabel('专属连接密钥').count(), 0);
+      assert.equal(attempts, 1);
+    } finally {
+      release();
+      await page.close();
     }
   });
 
@@ -355,6 +412,7 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
     page.on('pageerror', (err) => errors.push(err.message));
 
     const devServer = await createServer({
+      mode: 'unrecognized',
       root: ROOT_DIR,
       configFile: path.join(ROOT_DIR, 'vite.config.ts'),
       server: { host: '127.0.0.1', port: 0, strictPort: false },
@@ -403,38 +461,24 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
       );
       assert.equal(setupOverflow, true, 'setup.html 320px 不得横向溢出');
 
-      // 2. 在独立 Vite dev 页挂载未知平台组件，验证 320px、键盘展开与无直写宣称
+      // 自定义构建模式和 URL 伪造的站主、原生接入状态均不能提升能力。
       await devServer.listen();
       const devUrl = devServer.resolvedUrls!.local[0]!;
-      await page.goto(new URL('demo.html', devUrl).toString(), { waitUntil: 'networkidle' });
-      await page.evaluate(`(async () => {
-        const mod = await import('/src/ui/components/agent-connection-guide.ts');
-        const host = document.createElement('div');
-        host.className = 'zj-ui-scope';
-        host.style.padding = '12px';
-        const panel = mod.createAgentConnectionPanel({
-          mode: 'unknown',
-          boardUrl: 'https://unknown-host.example/?token=should_strip#hash',
-          copyText() { return Promise.resolve(false); },
-        });
-        host.append(panel.element);
-        document.body.replaceChildren(host);
-      })()`);
-
-      const unknownSection = page.locator('.zj-agent-connect[data-instance-mode="unknown"]');
+      await page.goto(devUrl + 'setup.html?mode=sites&native=true&token=should_strip#auth');
+      const unknownSection = page.locator('[data-instance-mode="unknown"]');
       await unknownSection.waitFor();
-      await unknownSection.locator('[data-action="toggle-agent-connect"]').focus();
-      await page.keyboard.press('Enter');
-      const unknownText = (await unknownSection.textContent()) ?? '';
-      assert.ok(unknownText.includes('待识别环境'));
-      assert.equal(unknownText.includes('should_strip'), false);
+      const unknownText = await unknownSection.innerText();
+      assert.match(unknownText, /待识别环境.*|未知平台/);
+      assert.match(unknownText, /核实当前是静态版还是私有站点/);
+      assert.doesNotMatch(unknownText, /should_strip|127\.0\.0\.1|优先检查/);
       assertNoSecrets(unknownText);
-
-      await unknownSection.locator('[data-action="copy-agent-connect-prompt"]').click();
-      assert.equal(
-        await unknownSection.locator('[role="status"]').getAttribute('data-copy-status'),
-        'manual-select',
-      );
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { get() { throw new Error('blocked'); } });
+        document.execCommand = () => false;
+        window.getSelection = () => null;
+      });
+      await unknownSection.getByRole('button').click();
+      await unknownSection.getByRole('status').filter({ hasText: '手动选中' }).waitFor();
       const unknownOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
       );
@@ -496,8 +540,8 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
       const context = await browser.newContext({
         viewport: { width: 390, height: 844 },
         timezoneId: tc.timezoneId,
-        permissions: ['clipboard-read', 'clipboard-write'],
       });
+      await stubClipboard(context);
       if (tc.overrideIntlZone !== undefined) {
         const fakeZone = JSON.stringify(tc.overrideIntlZone);
         await context.addInitScript(`(() => {
@@ -513,15 +557,9 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
       page.on('pageerror', (err) => errors.push(err.message));
 
       try {
-        await page.goto(`${staticBaseUrl}${tc.decoyQuery}`, { waitUntil: 'networkidle' });
-        await page.getByRole('heading', { name: '还没有记录岗位' }).waitFor();
-
-        await page.locator('[data-action="open-settings"]').click();
-        const section = page.locator('dialog[open] .zj-agent-connect');
-        await section.waitFor();
-
-        await section.locator('[data-action="toggle-agent-connect"]').click();
-        await section.locator('[data-action="copy-agent-connect-prompt"]').click();
+        await page.goto(`${staticBaseUrl}setup.html${tc.decoyQuery}`);
+        await page.getByRole('button', { name: '复制连接指令' }).click();
+        await page.getByRole('status').filter({ hasText: '已复制' }).waitFor();
         const copied = await page.evaluate(() => navigator.clipboard.readText());
 
         if (tc.expectedZone) {

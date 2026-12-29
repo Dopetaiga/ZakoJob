@@ -1,0 +1,83 @@
+.zj-invitation-privacy fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.zj-invitation-privacy :is(label, .zj-settings-desc) {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.zj-invitation-privacy label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.zj-invitation-privacy small {
+  display: block;
+  color: var(--zj-muted);
+  font-size: var(--zj-secondary-size);
+}
+
+.zj-invitation-privacy input[type="checkbox"] {
+  margin: 0 2px;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--zj-primary-fill);
+}
+
+.zj-invitation-privacy :is(select, input[readonly]) {
+  min-width: 0;
+  min-height: 38px;
+  border: 1px solid var(--zj-row-line);
+  border-radius: var(--zj-radius-control);
+  background: var(--zj-panel);
+  font-size: var(--zj-input-size);
+  padding: 6px;
+}
+
+.zj-invitation-privacy select {
+  margin-left: auto;
+}
+
+.zj-privacy-secret:not(:empty) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 10px;
+  margin-bottom: 12px;
+  background: var(--zj-soft);
+  border-radius: var(--zj-radius-control);
+}
+
+.zj-privacy-secret p {
+  grid-column: 1 / -1;
+}
+
+.zj-invitation-privacy button:disabled {
+  color: var(--zj-muted);
+  cursor: default;
+}
+
+.zj-invitation-privacy [role="status"]:not(:empty) {
+  margin-top: 8px;
+}
+
+.zj-invitation-privacy [role="status"]:empty {
+  margin: 0;
+}
+
+@media (max-width: 767px) {
+  .zj-settings-dialog :is(.zj-btn, .zj-icon-btn, .zj-about-links a, label, select, input[readonly]) {
+    min-width: var(--zj-touch-target);
+    min-height: var(--zj-touch-target);
+  }
+}

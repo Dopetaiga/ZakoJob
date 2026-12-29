@@ -64,5 +64,92 @@
     "classification": "forward_test",
     "decision": "ignore",
     "interview": null
+  },
+  {
+    "id": "mail-i",
+    "classification": "reschedule_confirmed",
+    "decision": "propose",
+    "interview": {
+      "company": "折星雾盒工坊",
+      "position": "云图编辑器开发",
+      "date": "2031-04-12",
+      "time": "10:00",
+      "timeZone": "Asia/Shanghai",
+      "round": null,
+      "format": "video",
+      "entryLinkIndex": 2
+    }
+  },
+  {
+    "id": "mail-j",
+    "classification": "reschedule_confirmed",
+    "decision": "propose",
+    "interview": {
+      "company": "折星雾盒工坊",
+      "position": "图形工具测试",
+      "date": "2031-04-12",
+      "time": "17:30",
+      "timeZone": "America/Los_Angeles",
+      "round": null,
+      "format": "video",
+      "entryLinkIndex": null
+    }
+  },
+  {
+    "id": "mail-k",
+    "classification": "reschedule_confirmed",
+    "decision": "propose",
+    "interview": {
+      "company": "青柚声景科技",
+      "position": "音频引擎研发",
+      "date": "2031-04-16",
+      "time": "14:00",
+      "timeZone": "Asia/Shanghai",
+      "round": "二面",
+      "format": "video",
+      "entryLinkIndex": null
+    }
+  },
+  {
+    "id": "mail-l",
+    "classification": "invitation",
+    "decision": "propose",
+    "interview": {
+      "company": "青柚声景科技",
+      "position": "声学算法工程师",
+      "date": "2031-04-15",
+      "time": "10:30",
+      "timeZone": "Asia/Shanghai",
+      "round": "一面",
+      "format": "onsite",
+      "entryLinkIndex": null
+    }
+  },
+  {
+    "id": "mail-m",
+    "classification": "invitation",
+    "decision": "propose",
+    "interview": {
+      "company": "云杉星图数据",
+      "position": "分布式存储研发",
+      "date": "2031-04-18",
+      "time": "15:00",
+      "timeZone": "Asia/Shanghai",
+      "round": "二面",
+      "format": "video",
+      "entryLinkIndex": 3
+    }
+  },
+  {
+    "id": "mail-n",
+    "classification": "duplicate_delivery",
+    "decision": "ignore",
+    "interview": null
+  },
+  {
+    "id": "mail-o",
+    "classification": "late_notification",
+    "decision": "review",
+    "interview": null
   }
 ]

@@ -185,6 +185,89 @@ test('升级后段失败时版本和新增表一并回滚，旧记录可重开�
   expect(await readDatabase(page)).toEqual({ version: 2, rows: upgradedRows });
 });
 
+test('v1 升级后换回只会旧命令的客户端，改期失败时保持原样，重进新版后只保留待核对入口', async ({ page }) => {
+  await createV1(page);
+  const board = await openBoard(page);
+  expect(await board.evaluate((store, cmd) => store.submitJobCommand(cmd), third))
+    .toMatchObject({ status: 'confirmed' });
+  const saved = await readDatabase(page);
+
+  // v0.3 驱动只用 openJobBoard + 原岗位命令。兼容回退保留 v2 存储模块。
+  await page.goto(new URL('tests/data/fixture/idb-fixture.html?entry=1', server.baseUrl).href);
+  const oldCommand = (command: JobCommand) => page.evaluate(cmd => window.__board.command(cmd), command);
+  expect(await oldCommand(removeThird)).toMatchObject({ status: 'rejected' });
+  const move = {
+    kind: 'update-step', jobId: third.jobId, nodeId: third.nodeId, expectedVersion: 8,
+    payload: { targetKind: 'interview', patch: { scheduledAt: {
+      precision: 'datetime', date: '2027-01-18', time: '11:00', timeZone: 'America/Los_Angeles',
+    } } },
+  } as const satisfies JobCommand;
+  await abortAfterPut(page, 'invitationStates');
+  expect(await oldCommand(move)).toMatchObject({ status: 'failed' });
+  expect(await readDatabase(page)).toEqual(saved);
+  expect(await oldCommand(move)).toMatchObject({ status: 'confirmed', job: { version: 9 } });
+
+  await openHarness(page);
+  const upgraded = await openBoard(page);
+  expect(await upgraded.evaluate(store => store.listInvitationStates!())).toEqual({
+    ok: true, value: [{ jobId: third.jobId, nodeId: third.nodeId, entryStatus: 'review' }],
+  });
+  expect(await upgraded.evaluate(store => store.getInvitation!('qa-v1-2', 'third')))
+    .toMatchObject({ ok: true, value: {
+      entryStatus: 'review', fields: third.invitation.fields, messages: [{ text: third.invitation.message.text }],
+    } });
+  const latest = await readDatabase(page);
+  expect(latest.version).toBe(2);
+  expect(latest.rows.jobs[1]).toMatchObject({
+    version: 9, flow: [{ id: 'first' }, { id: 'second', passedBy: { nodeId: 'third' } },
+      { id: 'third', scheduledAt: move.payload.patch.scheduledAt }],
+  });
+});
+
+test('两标签修改同一场时拒绝过期改期，详情读取失败不影响状态、岗位和备份', async ({ page, context }) => {
+  await createV1(page);
+  const board = await openBoard(page);
+  expect(await board.evaluate((store, cmd) => store.submitJobCommand(cmd), third))
+    .toMatchObject({ status: 'confirmed' });
+  const tab = await context.newPage();
+  await openHarness(tab);
+  const editor = await openBoard(tab);
+  const edit = await editor.evaluate(store => store.submitInvitation!({
+    kind: 'save-invitation', jobId: 'qa-v1-2', nodeId: 'third', expectedVersion: 8,
+    invitation: { eventId: 'manual-edit', fields: { entryUrl: 'https://rooms.example.test/join/revised' } },
+  }));
+  expect(edit).toMatchObject({ status: 'confirmed', job: { version: 9 } });
+  const afterEdit = await readDatabase(tab);
+  const stale = await board.evaluate(store => store.submitJobCommand({
+    kind: 'update-step', jobId: 'qa-v1-2', nodeId: 'third', expectedVersion: 8,
+    payload: { targetKind: 'interview', patch: { scheduledAt: null } },
+    invitation: { eventId: 'stale-message', message: { complete: true, text: '虚构改期通知' } },
+  }));
+  expect(stale).toEqual({ status: 'rejected', failure: { reason: 'versionConflict' } });
+  expect(await readDatabase(tab)).toEqual(afterEdit);
+  expect(await board.evaluate(store => store.getInvitation!('qa-v1-2', 'third')))
+    .toMatchObject({ ok: true, value: { fields: { entryUrl: 'https://rooms.example.test/join/revised' } } });
+
+  await page.evaluate(() => {
+    const openStore = IDBTransaction.prototype.objectStore;
+    IDBTransaction.prototype.objectStore = function (name) {
+      if (name === 'invitations') throw new Error('private-detail-read-failed');
+      return openStore.call(this, name);
+    };
+  });
+  const read = await board.evaluate(async store => ({
+    jobs: await store.listJobs(), backup: await store.exportSnapshot(),
+    states: await store.listInvitationStates!(), detail: await store.getInvitation!('qa-v1-2', 'third'),
+  }));
+  expect(read.states).toEqual({
+    ok: true, value: [{ jobId: third.jobId, nodeId: third.nodeId, entryStatus: 'active' }],
+  });
+  expect(read.jobs).toMatchObject({ ok: true });
+  expect(read.backup).toMatchObject({ ok: true, backup: { version: 1 } });
+  expect(read.detail).toMatchObject({ ok: false, failure: { reason: 'unavailable' } });
+  expect(JSON.stringify(read)).not.toMatch(/private-detail-read-failed|rooms\.example|虚构三面|manual-edit|local-third-invite/);
+});
+
 test('旧版无法降库，新版连接响应 versionchange，过期页面不另建空板', async ({ page }) => {
   await createV1(page);
   await page.goto(server.baseUrl);
