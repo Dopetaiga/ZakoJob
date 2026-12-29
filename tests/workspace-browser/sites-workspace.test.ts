@@ -59,8 +59,9 @@ async function readIncomingBody(req: http.IncomingMessage): Promise<ArrayBuffer>
 
 async function createIsolatedPage(
   viewport = { width: 1280, height: 860 },
+  timezoneId?: string,
 ): Promise<{ context: Awaited<ReturnType<Browser['newContext']>>; page: Page; errors: string[] }> {
-  const context = await browser.newContext({ viewport, acceptDownloads: true });
+  const context = await browser.newContext({ viewport, timezoneId, acceptDownloads: true });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
@@ -222,7 +223,7 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
   });
 
   it('网页与 Agent 交错登记时从 D1 重读轮次，保留人工完成状态和结束结果', async () => {
-    const { context, page, errors } = await createIsolatedPage();
+    const { context, page, errors } = await createIsolatedPage(undefined, 'Asia/Shanghai');
     // 单独访问 Worker，不经浏览器反代，不附带模拟站主身份。
     const request = async (route: string, payload?: unknown, httpStatus = 200) => {
       const response = await mf.dispatchFetch(baseUrl + 'api/agent/' + route, {
@@ -258,6 +259,9 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
       const conflict = page.locator('.zj-feedback-banner[data-tone="conflict"]');
       await conflict.getByRole('button', { name: '刷新查看' }).click();
       await card.locator('.zj-step-title', { hasText: '二面' }).waitFor();
+      // 洛杉矶周五上午的面试在上海是周六凌晨。刷新和完成都要保留原始通知。
+      assert.match(await card.locator('.zj-step-time').innerText(), /2月13日.*02:00/s);
+      assert.deepEqual((await readJob()).flow, [{ ...invite.step, id: invite.nodeId, status: 'pending' }]);
       await conflict.getByRole('button', { name: '关闭提示' }).click();
       await card.getByRole('button', { name: '二面已面' }).click();
       await page.locator('.zj-feedback-banner[data-tone="saved"]').waitFor();
@@ -286,6 +290,42 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
     } finally {
       await context.close();
     }
+  });
+
+  it('从邮件预填北京时间，洛杉矶跨年预览，上海设备打开同一 D1 仍见原时间', async t => {
+    const la = await createIsolatedPage({ width: 390, height: 844 }, 'America/Los_Angeles');
+    t.after(() => la.context.close());
+    // 按外部助手的约定编码，避免用网页自己的编码器掩盖协议差异。
+    const when = { date: '2027-01-01', time: '00:30', timeZone: 'Asia/Shanghai' };
+    const payload = {
+      mode: 'log-step', company: '跨年样例', position: '测试',
+      step: { kind: 'interview', ...when },
+    };
+    const fragment = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    await la.page.goto(baseUrl + '#prefill=' + fragment);
+    const dialog = la.page.getByRole('dialog');
+    await dialog.waitFor();
+    assert.equal(await countJobsInD1(), 0);
+    await dialog.getByRole('button', { name: '添加' }).click();
+    await dialog.getByText(/2026-12-31 08:30.*America\/Los_Angeles/).waitFor();
+    assert.equal(await dialog.getByLabel('日期（可选）').inputValue(), when.date);
+    assert.equal(await dialog.getByLabel('时间（可选）').inputValue(), when.time);
+    assert.equal(await dialog.getByLabel('时区').inputValue(), when.timeZone);
+    assert.equal(commandRequestCount, 1);
+    await dialog.getByRole('button', { name: '登记' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.match(await la.page.locator('.zj-step-time').innerText(), /12月31日.*08:30/s);
+
+    const sh = await createIsolatedPage(undefined, 'Asia/Shanghai');
+    t.after(() => sh.context.close());
+    await sh.page.goto(baseUrl);
+    assert.match(await sh.page.locator('.zj-step-time').innerText(), /1月1日.*00:30/s);
+    const db = await mf.getD1Database('DB');
+    const data = await db.prepare('SELECT data FROM jobs').first<string>('data');
+    assert.ok(data);
+    assert.deepEqual(JSON.parse(data).flow[0].scheduledAt, { precision: 'datetime', ...when });
+    assert.equal(commandRequestCount, 2);
+    assert.deepEqual([...la.errors, ...sh.errors], []);
   });
 
   it('预填首读失败、恢复跟进后读回失败均可重试，登记使用随后重读的版本和轮次', async (t) => {
