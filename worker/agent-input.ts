@@ -1,5 +1,5 @@
 /** Agent 协议只接受白名单字段，嵌套的资料、进展和时间同样严格校验。 */
-import { validateDeadline, type Deadline, type JobProfile } from '../src/domain/index.ts';
+import { projectDeadline, validateDeadline, type Deadline, type JobProfile } from '../src/domain/index.ts';
 import type { LogStepPayload } from '../src/data/contract.ts';
 
 type Fields = Record<string, unknown>;
@@ -64,21 +64,29 @@ function requireDeadline(value: unknown): asserts value is Deadline {
   if (issue) throw new AgentInputError(issue);
 }
 
+/** 仅校验新安排。改期的 previous 沿用原值比对，允许核对和更正历史记录。 */
+function requireNewDeadline(value: unknown): asserts value is Deadline {
+  requireDeadline(value);
+  if (value.precision === 'datetime' && !projectDeadline(value, 'UTC')) {
+    throw new AgentInputError('该当地时刻不存在或对应多个时间点，请核对日期、时刻和来源时区。');
+  }
+}
+
 function requireStep(step: unknown): asserts step is AgentStep {
   requireFields(step, ['kind', 'deadline', 'round', 'scheduledAt', 'replyDeadline']);
   switch (step.kind) {
     case 'interview':
       requireFields(step, ['kind', 'round', 'scheduledAt']);
       if ('round' in step) requireText(step.round);
-      if ('scheduledAt' in step) requireDeadline(step.scheduledAt);
+      if ('scheduledAt' in step) requireNewDeadline(step.scheduledAt);
       break;
     case 'assessment':
       requireFields(step, ['kind', 'deadline']);
-      if ('deadline' in step) requireDeadline(step.deadline);
+      if ('deadline' in step) requireNewDeadline(step.deadline);
       break;
     case 'offer':
       requireFields(step, ['kind', 'replyDeadline']);
-      if ('replyDeadline' in step) requireDeadline(step.replyDeadline);
+      if ('replyDeadline' in step) requireNewDeadline(step.replyDeadline);
       break;
     case 'applied':
     case 'oc':
@@ -136,7 +144,7 @@ export function parseReschedule(args: unknown) {
   requireVersion(expectedVersion);
   requireText(nodeId);
   if (previous !== null) requireDeadline(previous);
-  requireDeadline(when);
+  requireNewDeadline(when);
   return { jobId, expectedVersion, nodeId, previous, when };
 }
 
