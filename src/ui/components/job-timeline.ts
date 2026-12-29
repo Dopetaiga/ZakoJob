@@ -376,6 +376,18 @@ export function createJobTimeline(
     resizeObserver.observe(ol);
   }
 
+  // 只控制边缘内容的可见性，不修改节点宽度或用户的滚动位置。
+  let edgeObserver: IntersectionObserver | undefined;
+  if (stepCount > 1 && typeof IntersectionObserver !== 'undefined') {
+    edgeObserver = new IntersectionObserver(entries => {
+      for (const { target, boundingClientRect, rootBounds, isIntersecting } of entries) {
+        target.classList.toggle('is-clipped-start',
+          isIntersecting && !!rootBounds && boundingClientRect.left < rootBounds.left);
+      }
+    }, { root: wrap, rootMargin: '0px 0px 0px -1px', threshold: [0, 1] });
+    for (const step of ol.children) edgeObserver.observe(step);
+  }
+
   registerCleanup?.(() => {
     if (rafId && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(rafId);
@@ -383,6 +395,7 @@ export function createJobTimeline(
     }
     resizeObserver?.disconnect();
     resizeObserver = null;
+    edgeObserver?.disconnect();
   });
 
   return shell;

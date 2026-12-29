@@ -5,6 +5,8 @@ import { expectNoHorizontalOverflow } from './page-helpers';
 
 let server: DemoServer;
 
+test.use({ timezoneId: 'Asia/Shanghai' });
+
 test.beforeAll(async () => {
   server = await startDemoServer();
 });
@@ -78,6 +80,55 @@ test('清单在宽桌面对齐最新进展，收窄后底栏不遮住末行操�
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await page.locator('.zj-view-tab[data-page="board"]').click();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(previous);
+  }
+});
+
+test('长轨道默认完整展示最近两轮，边缘不露残缺的日期、时区和圆点', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(new URL('schedule-demo.html?scene=invitations&view=board', server.baseUrl).href);
+  for (const width of [390, 320, 430, 768, 1024, 1199, 1200, 1440]) {
+    await page.setViewportSize({ width, height: 860 });
+    const board = page.locator(width < 768 ? '.zj-mobile-board' : '.zj-desktop-board');
+    const cloud = board.locator('article[data-job-id="v04-cloud"]');
+    const rail = cloud.locator('.zj-timeline-wrap');
+    await rail.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const thirdTime = rail.locator('li[data-step-id="v04-cloud-n5"] .zj-step-time');
+    await expect(thirdTime).toContainText('11月25日');
+    await expect(thirdTime.locator('.zj-time-note')).toContainText('Europe/London');
+    const readEdges = () => board.locator('article:is([data-job-id="v04-cloud"], [data-job-id="v04-pair"]) .zj-timeline-wrap')
+      .evaluateAll(rails => rails.map(track => {
+        const { left, right } = track.getBoundingClientRect();
+        const steps = [...track.querySelectorAll('.zj-step')];
+        return steps.flatMap((step, i) => {
+          const mustShow = i >= steps.length - 2;
+          const errors: string[] = [];
+          for (const label of step.querySelectorAll('.zj-step-dot, .zj-step-title, .zj-step-time, .zj-time-note')) {
+            const rect = label.getBoundingClientRect();
+            const painted = label.checkVisibility({ checkOpacity: true }) && rect.right > left && rect.left < right;
+            if ((mustShow && !painted) || (painted && (rect.left < left - 0.5 || rect.right > right + 0.5))) {
+              errors.push(`${step.getAttribute('data-step-id')} ${label.className} ${rect.left - left}`);
+            }
+          }
+          return errors;
+        });
+      }));
+    await expect.poll(readEdges, { message: `${width}px 初始轨道` }).toEqual([[], []]);
+    const earlier = cloud.locator('[data-action="timeline-earlier"]');
+    await earlier.click();
+    await expect.poll(() => rail.evaluate(el => el.scrollLeft)).toBeLessThan(0);
+    const offset = await rail.evaluate(el => el.scrollLeft);
+    const second = rail.locator('li[data-step-id="v04-cloud-n4"]');
+    await expect(second.locator('.zj-time-note')).toContainText('Asia/Tokyo');
+    await expect(second).toBeInViewport({ ratio: 0.99 });
+    await expect.poll(() => second.locator('.zj-time-note').evaluate(el =>
+      el.checkVisibility({ checkOpacity: true }))).toBe(true);
+    const previousRail = await rail.elementHandle();
+    await page.locator('[data-action="refresh-board"]').click();
+    await previousRail!.waitForElementState('hidden');
+    await expect.poll(() => rail.evaluate(el => el.scrollLeft)).toBe(offset);
+    await cloud.locator('[data-action="timeline-latest"]').click();
+    await expect.poll(readEdges, { message: `${width}px 回到最新` }).toEqual([[], []]);
   }
 });
 
