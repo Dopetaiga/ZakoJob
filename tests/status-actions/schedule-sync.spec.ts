@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { startIdbBoard, type IdbBoard } from './harness-idb';
 import { startSitesBoard, type SitesBoard } from './harness-sites';
 
@@ -75,6 +75,7 @@ async function logStepViaMore(
     round?: string;
     date?: string;
     time?: string;
+    invitation?: { url: string; text: string };
   },
 ): Promise<void> {
   const menu = await openMoreMenu(card, page);
@@ -91,8 +92,89 @@ async function logStepViaMore(
   if (options.time !== undefined) {
     await dialog.getByLabel('时间（可选）').fill(options.time);
   }
+  if (options.invitation) {
+    await dialog.locator('[data-action="supplement-invitation"]').click();
+    const editor = dialog.locator('.zj-invitation-editor');
+    await editor.getByLabel('会议入口').fill(options.invitation.url);
+    await editor.getByText('粘贴原文').click();
+    await editor.getByRole('textbox', { name: '完整正文' }).fill(options.invitation.text);
+    await editor.getByLabel(/已核对完整正文/).check();
+    await editor.getByRole('button', { name: '返回进展' }).click();
+  }
   await dialog.getByRole('button', { name: '登记' }).click();
   await waitSaved(page);
+}
+
+async function checkInvitationAfterProgress(board: BoardRunner): Promise<void> {
+  const { context, page, errors } = await board.newPage({ width: 1440, height: 900 });
+  try {
+    context.setDefaultTimeout(WAIT);
+    const company = '蓝桥样例';
+    const date = localDateKeyOffset(0);
+    const text = '一面请准备一个检索系统案例。';
+    const card = desktopCard(page, company);
+    const sidebar = page.locator('.zj-workspace-calendar');
+    const times = sidebar.locator('.zj-schedule-event-time');
+    const letter = sidebar.locator('[data-action="open-invitation"]');
+    await addJob(page, { company, position: '检索工程师' });
+    await logStepViaMore(page, card, {
+      kind: 'interview', round: '一面', date, time: '09:30',
+      invitation: { url: 'https://meet.example.com/room/search', text },
+    });
+    await page.reload();
+    await expect(letter).toBeVisible();
+    const first = await letter.getAttribute('data-step-id');
+    assert.ok(first);
+    await logStepViaMore(page, card, { kind: 'interview', round: '二面', date, time: '15:30' });
+    await expect(times).toHaveText(['15:30']);
+    await expect(letter).toHaveCount(0);
+
+    // 另一页通过真实存储重新读取。只打开历史信封，不触发定位或入会。
+    const phone = await context.newPage();
+    phone.on('pageerror', error => errors.push(error.message));
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await phone.goto(board.baseUrl);
+    const primary = mobileCard(phone, company).getByRole('button', { name: /二面已面/ });
+    await expect(primary).toBeVisible();
+    await phone.locator('[data-page="schedule"]').click();
+    await expect(phone.locator('.zj-agenda-time')).toHaveText([/15:30$/]);
+    await phone.locator('[data-schedule-view="timeline"]').click();
+    const history = phone.locator(`.zj-st-entry:has([data-step-id="${first}"])`);
+    await expect(history).toContainText('已通过');
+    const trigger = history.locator('[data-action="open-invitation"]');
+    await trigger.press('Enter');
+    const panel = phone.locator('dialog.zj-invitation-dialog[open]');
+    await expect(panel.locator('.zj-invitation-text')).toContainText(text);
+    await expect(panel.locator('[data-action="join-interview"]')).toHaveCount(0);
+    await phone.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await phone.locator('[data-page="board"]').click();
+    await expect(primary).toBeVisible();
+
+    // 更正为同轮加试后，两场都应回到待办。再追加一场，撤回后原样恢复。
+    const edit = page.locator('dialog[open]');
+    await card.locator('[data-action="edit-step"]').last().click();
+    await edit.getByLabel('面试轮次').selectOption({ label: '一面' });
+    await edit.getByLabel('同轮加试').check();
+    await edit.getByRole('button', { name: '保存修改' }).click();
+    await expect(times).toHaveText(['09:30', '15:30']);
+    await expect(letter).toHaveAttribute('data-step-id', first);
+    await logStepViaMore(page, card, { kind: 'interview', round: '二面', date, time: '17:00' });
+    await expect(times).toHaveText(['09:30', '17:00']);
+    await card.locator('[data-action="edit-step"]').last().click();
+    await edit.locator('[data-action="withdraw-step"]').click();
+    await expect(times).toHaveText(['09:30', '15:30']);
+    await phone.reload();
+    await phone.locator('[data-page="schedule"]').click();
+    await phone.locator('[data-schedule-view="agenda"]').click();
+    await expect(phone.locator('.zj-agenda-time')).toHaveText([/09:30$/, /15:30$/]);
+    await phone.locator(`.zj-agenda-section [data-action="open-invitation"][data-step-id="${first}"]`).click();
+    await expect(panel.locator('.zj-invitation-text')).toContainText(text);
+    await expect(panel.locator('[data-action="join-interview"]')).toBeVisible();
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
 }
 
 async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<void> {
@@ -529,6 +611,10 @@ describe('view-job-schedule 跨适配器实时同步集成验收', () => {
     it('改期、已面、撤回、结束/恢复、冲突重读与手机两页往返全程一致', async () => {
       await runScheduleSyncSuite(idbBoard, 'IndexedDB');
     });
+
+    it('桌面登记后手机重读历史原信，加试更正与撤回恢复待办', async () => {
+      await checkInvitationAfterProgress(idbBoard);
+    });
   });
 
   describe('Sites / D1 适配器', () => {
@@ -545,6 +631,10 @@ describe('view-job-schedule 跨适配器实时同步集成验收', () => {
 
     it('真实 Worker + D1 同步改期、已面、撤回、结束/恢复、冲突重读与手机两页往返', async () => {
       await runScheduleSyncSuite(sitesBoard, 'Sites/D1');
+    });
+
+    it('桌面登记后手机重读历史原信，加试更正与撤回恢复待办', async () => {
+      await checkInvitationAfterProgress(sitesBoard);
     });
   });
 });

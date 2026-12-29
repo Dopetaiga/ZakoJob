@@ -270,9 +270,14 @@ describe('schedule-demo 独立入口与日程场景实测', () => {
       await sitesBoard?.close();
     });
 
-    it('Sites 构建包包含 schedule-demo.html，全场景交互不请求写站点 API', async () => {
+    it('Sites 构建包的演示可切月、查看与删除邀请，全程不调用站点 API', async () => {
       const { context, page, errors } = await sitesBoard.newPage({ width: 1440, height: 900 });
       try {
+        const apiCalls: string[] = [];
+        page.on('request', request => {
+          const { pathname } = new URL(request.url());
+          if (pathname.startsWith('/api/')) apiCalls.push(pathname);
+        });
         await page.goto(new URL('schedule-demo.html?scene=cross-month-offer', sitesBoard.baseUrl).toString(), {
           waitUntil: 'networkidle',
         });
@@ -282,6 +287,18 @@ describe('schedule-demo 独立入口与日程场景实测', () => {
         const text = (await page.locator('.zj-cal-agenda').textContent()) ?? '';
         assert.ok(text.includes('拾光数据'), 'Sites 构建包下 12 月跨月 Offer 应可切月并点选');
 
+        await page.goto(new URL('schedule-demo.html?scene=invitations&view=agenda', sitesBoard.baseUrl).href);
+        const agenda = page.locator('.zj-agenda-section');
+        const invitation = agenda.locator('[data-action="open-invitation"][data-step-id="v04-pair-n2"]');
+        await invitation.click({ timeout: WAIT });
+        const panel = page.locator('dialog.zj-invitation-dialog[open]');
+        await panel.locator('.zj-invitation-text', { hasText: '同轮加试' }).waitFor({ timeout: WAIT });
+        page.once('dialog', dialog => dialog.accept());
+        await panel.locator('[data-action="clear-invitation"]').click();
+        await invitation.waitFor({ state: 'detached', timeout: WAIT });
+        await agenda.locator('[data-action="locate-schedule-event"][data-step-id="v04-pair-n2"]:focus')
+          .waitFor({ timeout: WAIT });
+        assert.deepEqual(apiCalls, [], '展示和清除演示邀请不应读取或写入个人数据');
         assert.equal(sitesBoard.commandRequestCount(), 0, 'schedule-demo 不得向站点 API 写入命令');
         assert.equal(await sitesBoard.countJobsInD1(), 0, 'Sites D1 数据库应完全隔离为空');
         assert.equal(errors.length, 0);

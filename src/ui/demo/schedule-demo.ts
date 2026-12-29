@@ -94,8 +94,18 @@ function injectDemoStyles(): void {
       .zj-schedule-demo-bar {
         padding: 8px 12px;
       }
-      .zj-schedule-demo-tools {
-        margin-left: 0;
+      .zj-schedule-demo-scenes {
+        flex: 1 1 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+      }
+      .zj-schedule-demo-chip {
+        min-height: var(--zj-touch-target);
+        min-width: var(--zj-touch-target);
+        flex-shrink: 0;
+      }
+      .zj-schedule-demo-scenes .zj-schedule-demo-chip:focus-visible {
+        outline-offset: -2px;
       }
     }
   `;
@@ -192,6 +202,10 @@ export function mountScheduleDemo(container: HTMLElement): {
       const active = id === activeScenario.id;
       link.classList.toggle('is-active', active);
       link.setAttribute('aria-current', active ? 'true' : 'false');
+      if (active && sceneNav.scrollWidth > sceneNav.clientWidth) {
+        sceneNav.scrollLeft += link.getBoundingClientRect().left - sceneNav.getBoundingClientRect().left
+          - (sceneNav.clientWidth - link.offsetWidth) / 2;
+      }
     }
   }
 

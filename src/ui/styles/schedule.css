@@ -419,7 +419,7 @@
   background: var(--zj-subtle);
 }
 
-.zj-ui-scope .zj-schedule-event-btn:focus-visible {
+.zj-ui-scope .zj-schedule-event > button:focus-visible {
   outline-offset: -2px;
 }
 
@@ -731,7 +731,7 @@
   gap: 2px;
   width: 100%;
   min-height: var(--zj-touch-target);
-  padding: 5px 7px;
+  padding: 5px 3px 5px 5px;
   border-inline-start: 2px solid currentColor;
   border-radius: 0 var(--zj-radius-badge) var(--zj-radius-badge) 0;
   color: var(--zj-text);

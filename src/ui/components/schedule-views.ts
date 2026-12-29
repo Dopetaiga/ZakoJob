@@ -88,7 +88,11 @@ function appendTimeNote(parent: HTMLElement, event: DisplayEvent): void {
   if (!event.note) return;
   const note = document.createElement('span');
   note.className = 'zj-schedule-time-note';
-  note.textContent = event.note;
+  // 窄日期列优先在时区的分隔符处折行，保留原始文本供复制。
+  for (const part of event.note.split('/')) {
+    if (note.hasChildNodes()) note.append('/', document.createElement('wbr'));
+    note.append(part);
+  }
   parent.append(note);
 }
 
