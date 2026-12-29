@@ -1,6 +1,15 @@
 /** 私有场次资料独立于 Job、流程节点和可导出的偏好。 */
 import type { FlowNodeId, JobId } from './types.ts';
 
+export {
+  classifyInvitationLink, getInvitationEntry, isMeetingUrl, sameInterviewTime,
+} from './invitation-entry.ts';
+export {
+  invitationMessageBytes, MAX_INVITATION_MESSAGE_BYTES, normalizeInvitationMessage,
+} from './invitation-message.ts';
+export { isInvitationEventId, validateInvitationInput } from './invitation-input.ts';
+export { possibleRepeatedInterview } from './invitation-detail.ts';
+
 export interface InvitationTarget {
   jobId: JobId;
   nodeId: FlowNodeId;
