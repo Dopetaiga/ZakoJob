@@ -33,17 +33,28 @@ export const BOARD_MIGRATIONS: BoardMigration[] = [
       ].join('\n'),
     ],
   },
+  {
+    tag: '0002_interview_invitations',
+    statements: [
+      'CREATE TABLE `invitation_confirmations` (\n\t`token_hash` text PRIMARY KEY NOT NULL,\n\t`binding_id` text NOT NULL,\n\t`policy_version` integer NOT NULL,\n\t`fingerprint` text NOT NULL,\n\t`expires_at` integer NOT NULL\n);',
+      'CREATE TABLE `invitation_events` (\n\t`event_id` text PRIMARY KEY NOT NULL,\n\t`job_id` text NOT NULL,\n\t`node_id` text NOT NULL,\n\t`receipt` text NOT NULL\n);',
+      'CREATE INDEX `invitation_events_target` ON `invitation_events` (`job_id`,`node_id`);',
+      'CREATE TABLE `invitation_messages` (\n\t`event_id` text PRIMARY KEY NOT NULL,\n\t`job_id` text NOT NULL,\n\t`node_id` text NOT NULL,\n\t`message` text NOT NULL\n);',
+      'CREATE INDEX `invitation_messages_target` ON `invitation_messages` (`job_id`,`node_id`);',
+      'CREATE TABLE `invitation_policy` (\n\t`id` integer PRIMARY KEY NOT NULL,\n\t`version` integer NOT NULL,\n\t`scope_hash` text NOT NULL,\n\t`binding_id` text,\n\t`credential_hash` text,\n\t`allow_fields` integer NOT NULL,\n\t`allow_message` integer NOT NULL,\n\t`mode` text NOT NULL,\n\tCONSTRAINT "single_policy" CHECK("invitation_policy"."id" = 1)\n);',
+      'CREATE TABLE `invitation_write_checks` (\n\t`affected` integer NOT NULL,\n\tCONSTRAINT "invitation_write_conflict" CHECK("invitation_write_checks"."affected" = 1)\n);',
+      'CREATE TABLE `invitation_write_pause` (\n\t`id` integer PRIMARY KEY NOT NULL\n);',
+      'CREATE TABLE `invitations` (\n\t`job_id` text NOT NULL,\n\t`node_id` text NOT NULL,\n\t`entry_status` text NOT NULL,\n\t`fields` text NOT NULL,\n\t`sources` text NOT NULL,\n\tPRIMARY KEY(`job_id`, `node_id`),\n\tFOREIGN KEY (`job_id`) REFERENCES `jobs`(`id`) ON UPDATE no action ON DELETE no action\n);',
+      'CREATE TABLE `withdrawn_nodes` (\n\t`node_id` text PRIMARY KEY NOT NULL\n);',
+    ],
+  },
 ];
 
-/** 在给定数据库上应用全部迁移（幂等：已建表时跳过）。 */
+/** 隔离库没有托管迁移日志。按顺序补齐每个对象，不以某一张旧表代表全部版本。 */
 export async function applyBoardMigrations(db: D1Database): Promise<void> {
-  const applied = await db
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'completed_imports'")
-    .first();
-  if (applied) {
-    return;
-  }
   for (const migration of BOARD_MIGRATIONS) {
-    await db.batch(migration.statements.map((statement) => db.prepare(statement)));
+    await db.batch(migration.statements.map(statement =>
+      db.prepare(statement.replace(/^CREATE (TABLE|TRIGGER|INDEX) /, 'CREATE $1 IF NOT EXISTS ')),
+    ));
   }
 }

@@ -105,7 +105,7 @@ it('v0.3 旧版 v1 备份经 IndexedDB → D1 → IndexedDB 重开后保留申�
       const reader = await openHarnessPage(context);
       const version = await reader.evaluate(async name =>
         (await indexedDB.databases()).find(item => item.name === name)?.version, db);
-      assert.equal(version, 1);
+      assert.equal(version, 2, '本地数据库升级到 v2，普通备份仍为 v1');
       return await callHarness(reader, 'verifyV1', db) as BackupFile;
     } finally {
       await context.close();
