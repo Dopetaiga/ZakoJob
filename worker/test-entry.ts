@@ -9,7 +9,7 @@
  */
 
 import { applyBoardMigrations } from './db-migrations.ts';
-import { routeMcpRequest } from './mcp-routes.ts';
+import { routeMcpRequest, type SiteEnv } from './mcp-routes.ts';
 import { handleBoardRequest, type BoardRequestOptions } from './routes.ts';
 
 /** 测试标记：命令已提交但掐断响应，让客户端得到「未确认是否保存」。 */
@@ -36,7 +36,7 @@ async function ensureMigrated(env: WorkerEnv): Promise<void> {
 }
 
 const worker = {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+  async fetch(request: Request, env: SiteEnv): Promise<Response> {
     await ensureMigrated(env);
 
     const faults = request.headers.get(FAULT_IMPORT_MIDWAY)
@@ -45,6 +45,7 @@ const worker = {
     const options: BoardRequestOptions = {
       ownerUserId: env.OWNER_USER_ID,
       agentApiToken: env.AGENT_API_TOKEN,
+      nativeMcpEnabled: env.SITES_MCP_ENABLED === 'true',
       ...(faults ? { faults } : {}),
     };
 
