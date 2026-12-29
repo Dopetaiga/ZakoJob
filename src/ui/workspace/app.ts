@@ -452,7 +452,7 @@ export function createJobBoardApp(
       return result.ok;
     }
 
-    const updatePayload = addStepInputToUpdatePayload(payload.step);
+    const updatePayload = addStepInputToUpdatePayload(payload.step, payload.preservePass);
     if (!updatePayload) {
       stepFormDialog.showError('该环节类型不支持编辑。');
       return false;
