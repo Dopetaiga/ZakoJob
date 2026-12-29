@@ -230,10 +230,12 @@ export function applyInvitationChange(change: InvitationChange): InvitationChang
     if (prior && sameInterviewTime(prior.scheduledAt, after.scheduledAt)) {
       return reject('面试时间未变，请手动核对入口。');
     }
-    if (after.scheduledAt?.precision === 'datetime' && !projectDeadline(after.scheduledAt, 'UTC')) {
+    if ([prior?.scheduledAt, after.scheduledAt].some(when =>
+      when?.precision === 'datetime' && !projectDeadline(when, 'UTC'))) {
       return reject('无法唯一换算面试时刻，请核对通知中的时区。');
     }
-    if (logging && previous && possibleRepeatedInterview(previous, after.scheduledAt)) {
+    if (logging && previous && command.step.kind === 'interview' &&
+        possibleRepeatedInterview(previous, after.scheduledAt, command.step.round)) {
       return reject('可能是同一场面试，请核对后再登记。');
     }
   }
