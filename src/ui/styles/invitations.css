@@ -126,6 +126,23 @@
   font-weight: var(--zj-font-semibold);
 }
 
+.zj-invitation-draft h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.zj-invitation-editor .zj-form-textarea[name="preparation"] {
+  min-height: 72px;
+}
+
+.zj-step-invitation {
+  margin-top: 8px;
+}
+
+.zj-invitation-editor .zj-form-field {
+  overflow-wrap: anywhere;
+}
+
 .zj-invitation-body > .zj-btn {
   margin-top: 16px;
 }

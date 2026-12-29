@@ -6,6 +6,7 @@ import { getInvitationEntry } from '../../domain/invitation-entry.ts';
 import { formatStepInlineText, getDisplayTime, getJobDisplayName } from '../format.ts';
 import { createIcon } from '../icons.ts';
 import type { JobCardData, JobStep } from '../types.ts';
+import { createInvitationEditor } from './invitation-editor.ts';
 
 type Interview = Extract<JobStep, { kind: 'interview' }>;
 type SaveResult = { ok: boolean; errorMessage?: string };
@@ -49,7 +50,7 @@ function createSummary(job: JobCardData, step: Interview) {
   return summary;
 }
 
-function createMessage(message: InvitationMessage, latest: boolean, remove: () => void) {
+function createMessage(message: InvitationMessage, latest: boolean, remove?: () => void) {
   const section = document.createElement('details');
   section.className = 'zj-invitation-message';
   section.open = latest;
@@ -77,7 +78,8 @@ function createMessage(message: InvitationMessage, latest: boolean, remove: () =
     }
   });
   const actions = line('', 'zj-invitation-actions');
-  actions.append(copy, button('删除这封', 'delete-message', remove));
+  actions.append(copy);
+  if (remove) actions.append(button('删除这封', 'delete-message', remove));
   section.append(body, actions, status);
   return section;
 }
@@ -93,10 +95,12 @@ export function createInvitationDialog({ store, submit, refresh }: InvitationDia
   let request = 0;
   let busy = false;
   let restore: (() => void) | undefined;
+  let cancelEdit: (() => void) | undefined;
 
   const close = () => {
     if (busy) return;
     request++;
+    cancelEdit = undefined;
     body.replaceChildren();
     if (dialog.open) dialog.close();
     restore?.();
@@ -111,7 +115,8 @@ export function createInvitationDialog({ store, submit, refresh }: InvitationDia
   dialog.addEventListener('keydown', event => handleFocusTrapTab(dialog, event));
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
-    close();
+    if (cancelEdit) cancelEdit();
+    else close();
   });
   dialog.addEventListener('click', event => {
     if (event.target === dialog) close();
@@ -178,22 +183,46 @@ export function createInvitationDialog({ store, submit, refresh }: InvitationDia
     body.replaceChildren(summary);
     if (fields.preparation) body.append(line(fields.preparation, 'zj-invitation-prep'));
 
-    const remove = async (message?: InvitationMessage) => {
+    const target = { jobId: job.id, nodeId: step.id, expectedVersion: job.version };
+    const save = async (command: InvitationCommand, label: string) => {
+      if (busy) return;
+      busy = true;
+      cancelEdit = undefined;
+      notice('正在保存…');
+      const result = await submit(command, label);
+      busy = false;
+      if (result.ok) close();
+      else notice(result.errorMessage || '保存失败，请关闭后核对。');
+    };
+    if (!job.result && step.status === 'pending' && store.submitInvitation) {
+      const edit = button('更正邀请', 'edit-invitation', () => {
+        cancelEdit = () => {
+          cancelEdit = undefined;
+          showDetail(job, step, detail, meeting);
+          body.querySelector<HTMLElement>('[data-action="edit-invitation"]')?.focus();
+        };
+        const editor = createInvitationEditor({
+          mode: store.mode, original: detail, onCancel: cancelEdit, submitLabel: '保存邀请',
+          onAccept: input => input
+            ? void save({ kind: 'save-invitation', ...target, invitation: input }, '已更新邀请')
+            : cancelEdit?.(),
+        });
+        body.replaceChildren(createSummary(job, step), editor);
+        body.scrollTop = 0;
+        editor.querySelector('select')?.focus({ preventScroll: true });
+      });
+      body.append(edit);
+    }
+    const remove = (message?: InvitationMessage) => {
       if (busy || !window.confirm(message
         ? '只删除这封原文的看板副本？已确认的资料、面试和邮箱原件均保留。'
         : '删除整场邀请的会议入口、地点、准备事项和全部原文副本？面试和邮箱原件均保留。')) return;
-      busy = true;
-      notice('正在删除…');
-      const target = { jobId: job.id, nodeId: step.id, expectedVersion: job.version };
-      const result = await submit(message
+      void save(message
         ? { ...target, kind: 'delete-message', eventId: message.eventId }
         : { ...target, kind: 'clear-invitation' }, message ? '已删除这封原文' : '已删除整场邀请');
-      busy = false;
-      if (result.ok) close();
-      else notice(result.errorMessage || '删除失败，请关闭后核对。');
     };
     for (const [index, message] of messages.entries()) {
-      body.append(createMessage(message, index === 0, () => void remove(message)));
+      body.append(createMessage(message, index === 0, store.submitInvitation ? () => remove(message) : undefined));
     }
     if (store.submitInvitation) {
       const clear = button('删除整场邀请', 'clear-invitation', () => void remove());
@@ -212,6 +241,7 @@ export function createInvitationDialog({ store, submit, refresh }: InvitationDia
     },
     destroy() {
       request++;
+      cancelEdit = undefined;
       restore = undefined;
       body.replaceChildren();
       dialog.remove();
