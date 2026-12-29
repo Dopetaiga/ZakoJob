@@ -14,6 +14,7 @@ import {
   commandValidationFailure,
 } from '../src/data/commands.ts';
 import { encodeBackup, decodeBackup } from '../src/data/backup.ts';
+import { validateInvitationCommand, validateInvitationExtension } from '../src/data/invitations.ts';
 import {
   defaultBoardPreferences,
   PREFERENCE_SCOPES,
@@ -21,9 +22,14 @@ import {
   type JobCommand,
   type PreferencesPatch,
   type CommandOutcome,
+  type InvitationCommand,
 } from '../src/data/contract.ts';
 import { validatePreferences, validatePreferencesPatch } from '../src/data/preferences.ts';
 import type { Job } from '../src/domain/index.ts';
+import { sameInterviewTime } from '../src/domain/invitations.ts';
+import {
+  agentWriteGuard, commitWrites, prepareInvitationWrites, writesEnabled, type AgentWriteOptions,
+} from './invitation-store.ts';
 
 /** 测试专用故障注入：生产入口从不构造本对象。 */
 export interface BoardFaults {
@@ -79,12 +85,14 @@ export async function getJob(db: D1Database, jobId: string): Promise<Job | null>
  * 同一条 SQL 中再比对 ID 和版本集合，防止新候选或手改穿过读写窗口。
  * 只按 ID 改资料和改期时仅需目标的版本。所有入口更新岗位都会推进版本。
  */
-export async function saveAgentJob(
+function prepareJobWrite(
   db: D1Database,
   job: Job,
   previous: Job | null,
+  command?: JobCommand | InvitationCommand,
   snapshot?: readonly Job[],
-): Promise<boolean> {
+  guard?: ReturnType<typeof agentWriteGuard>,
+): D1PreparedStatement {
   const values: unknown[] = [String(job.version), serializeJob(job), job.id];
   let sql: string;
   if (previous) {
@@ -102,21 +110,79 @@ export async function saveAgentJob(
       )`;
     values.push(snapshot.length, JSON.stringify(snapshot.map(({ id, version }) => [id, String(version)])));
   }
-  const result = await db.prepare(sql).bind(...values).run();
-  return result.meta.changes === 1;
+  if (job.flow.length > (previous?.flow.length ?? 0)) {
+    sql += ' AND NOT EXISTS (SELECT 1 FROM withdrawn_nodes WHERE node_id = ?)';
+    values.push(job.flow.at(-1)!.id);
+  }
+  if (command && 'invitation' in command && command.invitation) sql += ` AND ${writesEnabled}`;
+  if (guard) {
+    sql += ` AND ${guard.condition}`;
+    values.push(...guard.values);
+  }
+  return db.prepare(sql).bind(...values);
 }
 
-/**
- * 提交一条岗位命令：结构校验后按版本条件执行领域动作，
- * 以 `UPDATE … WHERE id = ? AND version = ?` 原子提交并递增版本。
- * 只有条件更新命中一行才算确认成功；读改写之间被并发写入时返回版本冲突。
- * 全新岗位按稳定 ID 插入且禁止覆盖同 ID 记录，重送同一命令不会追加第二条。
- */
+/** 旧 Agent 不传扩展命令。仍按实际变化核对该场入口，避免改期后沿用未经确认的地址。 */
+function findReschedule(job: Job, previous: Job | null): JobCommand | undefined {
+  if (!previous) return;
+  for (const [i, node] of job.flow.entries()) {
+    const before = previous.flow[i];
+    if (node.kind !== 'interview' || before?.kind !== 'interview' || node.id !== before.id ||
+        sameInterviewTime(node.scheduledAt, before.scheduledAt)) continue;
+    return {
+      kind: 'update-step', jobId: job.id, expectedVersion: previous.version, nodeId: node.id,
+      payload: { targetKind: 'interview', patch: { scheduledAt: node.scheduledAt ?? null } },
+    };
+  }
+}
+
+export async function saveAgentJob(
+  db: D1Database, job: Job, previous: Job | null, snapshot?: readonly Job[], options?: AgentWriteOptions,
+): Promise<boolean> {
+  if (job.version !== (previous?.version ?? 0) + 1 || (previous && job.id !== previous.id)) return false;
+  const command = options?.command ?? findReschedule(job, previous);
+  const guard = agentWriteGuard(db, options);
+  const save = prepareJobWrite(db, job, previous, command, snapshot, guard);
+  if (!command) return commitWrites(db, [save, ...guard.writes]);
+  if (command.jobId !== job.id || validateInvitationExtension(command, true) ||
+      (command.kind !== 'log-step' && command.kind !== 'update-step')) return false;
+  if (command.invitation && !options?.fingerprint) return false;
+  const change = await prepareInvitationWrites(db, { previous, job, command }, options);
+  // 已生效的 Agent 请求由服务层先核对完整指纹并返回回执，写入口不再执行。
+  if (!change.ok || change.replay) return false;
+  return commitWrites(db, [save, ...guard.writes, ...change.writes]);
+}
+
+async function submitOwnerChange(
+  db: D1Database, command: JobCommand | InvitationCommand, previous: Job | null, job: Job,
+): Promise<CommandOutcome> {
+  const change = await prepareInvitationWrites(db, { previous, job, command });
+  if (!change.ok) return { status: 'rejected', failure: change.failure };
+  if (!change.replay) {
+    const save = prepareJobWrite(db, change.job, previous, command);
+    if (!await commitWrites(db, [save, ...change.writes])) {
+      return { status: 'rejected', failure: { reason: 'versionConflict' } };
+    }
+  }
+  return { status: 'confirmed', job: change.job };
+}
+
+export async function submitInvitation(
+  db: D1Database, command: InvitationCommand,
+): Promise<CommandOutcome> {
+  const issue = validateInvitationCommand(command);
+  if (issue) return { status: 'rejected', failure: commandValidationFailure(issue) };
+  const current = await getJob(db, command.jobId);
+  if (!current) return { status: 'rejected', failure: { reason: 'invalidInput', message: '岗位不存在。' } };
+  return submitOwnerChange(db, command, current, current);
+}
+
+/** 岗位和邀请共享版本。原命令重送时先核对事件，避免旧版本掩盖已提交的回执。 */
 export async function submitJobCommand(
   db: D1Database,
   command: JobCommand,
 ): Promise<CommandOutcome> {
-  const validationIssue = validateJobCommand(command);
+  const validationIssue = validateJobCommand(command) ?? validateInvitationExtension(command);
   if (validationIssue) {
     return { status: 'rejected', failure: commandValidationFailure(validationIssue) };
   }
@@ -126,48 +192,27 @@ export async function submitJobCommand(
     if (!created.ok) {
       return { status: 'rejected', failure: created.failure };
     }
-    const insert = await db
-      .prepare(
-        'INSERT INTO jobs (id, version, data) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE id = ?)',
-      )
-      .bind(created.job.id, String(created.job.version), serializeJob(created.job), created.job.id)
-      .run();
-    if (insert.meta.changes !== 1) {
-      // 同 ID 记录已存在：按契约报告版本冲突，不覆盖、不重复追加。
-      return { status: 'rejected', failure: { reason: 'versionConflict' } };
-    }
-    return { status: 'confirmed', job: created.job };
+    return submitOwnerChange(db, command, null, created.job);
   }
 
-  const row = await db
-    .prepare('SELECT id, version, data FROM jobs WHERE id = ?')
-    .bind(command.jobId)
-    .first<JobRow>();
-  if (!row) {
+  const current = await getJob(db, command.jobId);
+  if (!current) {
     return {
       status: 'rejected',
       failure: { reason: 'invalidInput', message: '岗位不存在。' },
     };
   }
-  const current = deserializeJob(row);
+  if ('invitation' in command && command.invitation && current.version !== command.expectedVersion) {
+    const replay = await prepareInvitationWrites(db, { previous: current, job: current, command });
+    if (replay.ok && replay.replay) return { status: 'confirmed', job: current };
+    return { status: 'rejected', failure: { reason: 'versionConflict' } };
+  }
   const result = dispatchJobCommand(current, command);
   if (!result.ok) {
     return { status: 'rejected', failure: result.failure };
   }
 
-  const update = await db
-    .prepare('UPDATE jobs SET version = ?, data = ? WHERE id = ? AND version = ?')
-    .bind(
-      String(result.job.version),
-      serializeJob(result.job),
-      command.jobId,
-      String(current.version),
-    )
-    .run();
-  if (update.meta.changes !== 1) {
-    return { status: 'rejected', failure: { reason: 'versionConflict' } };
-  }
-  return { status: 'confirmed', job: result.job };
+  return submitOwnerChange(db, command, current, result.job);
 }
 
 /**
