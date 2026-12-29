@@ -472,8 +472,9 @@ async function runScheduleSyncSuite(board: BoardRunner, label: string): Promise<
 
       // 1440px -> 动态缩回 1024px（<1200px 断点）：右栏消失，立即恢复独立日历入口且仍按桌面渲染
       await page.setViewportSize({ width: 1024, height: 800 });
+      // 两档宽度都有「日程」入口。等待媒体查询触发的重绘真正移除右栏。
+      await page.locator('.zj-workspace-calendar').waitFor({ state: 'detached', timeout: WAIT });
       await page.locator('.zj-view-nav [data-page="schedule"]').waitFor({ timeout: WAIT });
-      assert.equal(await page.locator('.zj-workspace-calendar').count(), 0);
       assert.equal(await shell.getAttribute('data-device'), 'desktop');
       assert.equal(await desktopCard(page, '中宽科技').count(), 1);
       await page.locator('[data-page="schedule"]').click();
