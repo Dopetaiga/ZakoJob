@@ -2,6 +2,22 @@
 
 2026-12-29，应用基线 `88046d5`，提案 `de74354`。在 Windows、Node.js 22.23.2、Edge 159.0.4402.78 上使用虚构岗位。静态版使用独立浏览器上下文，Worker 使用本地 Miniflare 和独立 D1。未读取正式看板、收发真实邮件或变更线上授权。
 
+## 整合结果
+
+应用提交 `84a79e0`。以下检查在五个工作区合入并修复表单竞态后重新执行。
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm run typecheck` | 通过 |
+| `npm test` | 251 项通过，0 跳过 |
+| `npm run build` | 静态首页、安装页和两个演示页均已构建 |
+| `npm run build:sites` | Sites 客户端四个页面与 Worker 均已构建，临时 SDK 读写复验通过 |
+| `npx playwright test -c tests/browser/playwright.config.ts` | Edge 47 项通过 |
+| `npx tsx --test "tests/status-actions/*.spec.ts"` | 15 项通过，0 跳过 |
+| `openspec validate enable-single-agent-sync-v03 --strict` | 通过 |
+
+额外交互回归纠正了两个问题。补资料后通过岗位详情实际打开原链接，并核对岗位、星标和节点未变。建档和撤回冲突重读期间禁用表单的取消与关闭按钮，响应结束后恢复。测试分别暂停真实请求，核验 Esc、焦点、按钮状态和手动刷新，避免靠固定等待时间碰运气。
+
 ## 已复验的本地路径
 
 | 路径 | 操作与结果 | 回归入口 |
@@ -11,10 +27,18 @@
 | 受限 HTTP | 在隔离实例运行邮件剧本的请求。建档和首节点一次插入，补资料和追加一次更新。校验中止、人工抢先修改、批次和越权操作均不留下部分写入。重复或回包丢失后核对同一事件，旧改期不覆盖手动更正。 | `tests/sites/agent.test.ts`、`tests/sites/agent-atomic.test.ts` |
 | 网页与 Agent 交错 | 网页建档，Agent 登记二面并重放，旧网页星标修改被拒。网页重读后标为已面，下一场省略轮次得到三面。网页标为已挂后，过期的追加请求被拒，重读保留两场及结果。 | `tests/workspace-browser/sites-workspace.test.ts` |
 | MCP | 三个隔离实例对照 HTTP、通用 MCP 和模拟平台身份的原生 MCP。检查工具发现、身份与权限、成功、歧义、重试、冲突和丢响应。原生开关默认关闭。 | `tests/sites/mcp-transport.test.ts`、`tests/sites/mcp.test.ts` |
+| 连接引导 | 静态、私有、未知环境分别生成连接指令。验证无凭据、剪贴板不可用时手选、键盘焦点和 320px 触控。安装页用同一评估函数生成六种示例，示例不代表用户实例的实测状态。 | `tests/ui/agent-connection.test.ts`、`tests/workspace-browser/agent-connection-browser.test.ts` |
 
 另用临时安装的 `@modelcontextprotocol/sdk` 1.32.3 连接本地 Sites 生产构建的 `/api/agent/mcp`。客户端发现并调用全部七项工具。建档、补资料、登记后版本依次为 1、2、3。关闭客户端后重新连接，重放同一事件返回 `alreadyRecorded` 且版本仍为 3。明确改期后版本为 4。覆盖公司名需确认，修改星标被拒。岗位、日程与 HTTP 读回一致。Windows workerd 在客户端取消空响应时出现断连日志，读完整个空响应的对照通过。项目运行不依赖该 SDK。
 
 条件提交会在涉及候选匹配或跨岗位查重时核对整板 ID 与版本集合。此时即使改的是另一份岗位，也可能触发 409。应重读、重新核对事实，保留原事件 ID。
+
+## 规范对照
+
+- [岗位追踪](specs/job-application-tracking/spec.md)涵盖跟进中匹配、已结束申请选择、同名面试逐场追加及原节点改期。
+- [持久化](specs/job-board-persistence/spec.md)涵盖跨存储重读、旧备份、人工与 Agent 并发、单次提交和响应丢失后的重试。
+- [邮件自动化](specs/agent-mail-automation/spec.md)涵盖受限操作、禁止批量、预填与人工确认。真实收信、触发和故障通知需由目标环境验证。
+- [看板连接](specs/agent-board-connection/spec.md)涵盖工作台入口、独立策略、日程和 MCP。宿主保证逐次确认的能力须单独核实。只读或逐次确认策略无法由宿主落实时，关闭相应直写授权，使用人工预填。
 
 ## 实机验收记录
 

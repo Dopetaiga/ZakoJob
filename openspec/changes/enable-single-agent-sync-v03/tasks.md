@@ -30,5 +30,5 @@
 
 ## 5. 整合验收
 
-- [ ] 5.1 运行 `npm run typecheck`、`npm test`、`npm run build`、`npm run build:sites` 和 `npx playwright test -c tests/browser/playwright.config.ts`，确认两版主入口、安装页和既有手动流程正常。
-- [ ] 5.2 对照四份规范完成静态版人工预填、后端受限写入与读回、网页和 Agent 交错更新三组回归。记录基线、环境和实际结果，执行 `openspec validate enable-single-agent-sync-v03 --strict`，确认没有把未测能力列为已支持。
+- [x] 5.1 运行 `npm run typecheck`、`npm test`、`npm run build`、`npm run build:sites` 和 `npx playwright test -c tests/browser/playwright.config.ts`，确认两版主入口、安装页和既有手动流程正常。
+- [x] 5.2 对照四份规范完成静态版人工预填、后端受限写入与读回、网页和 Agent 交错更新三组回归。记录基线、环境和实际结果，执行 `openspec validate enable-single-agent-sync-v03 --strict`，确认没有把未测能力列为已支持。
