@@ -9,6 +9,7 @@
 import { createIndexedDbJobBoard } from '../../src/data/indexeddb/store.ts';
 import type { BackupFile, JobBoardStore } from '../../src/data/index.ts';
 import { verifyReopenedBackup, verifyRoundCorrections } from './v1-applications.ts';
+import { verifyConcurrentInterviews, verifyInvitationLifecycle, verifyPromotionRestore } from './invitation-scenarios.ts';
 import type { Job } from '../../src/domain/index.ts';
 import { runStoreScenarios, type ScenarioResult } from './scenarios.ts';
 import {
@@ -22,6 +23,9 @@ import {
 } from './fictional-data.ts';
 
 interface HarnessApi {
+  invitations(databaseName: string): Promise<BackupFile>;
+  restorePromotion(databaseName: string, backup: BackupFile): Promise<BackupFile>;
+  concurrentInterviews(databaseName: string): Promise<void>;
   restoreV1(databaseName: string, backup: BackupFile): Promise<void>;
   verifyV1(databaseName: string): Promise<BackupFile>;
   /** 在指定数据库上运行全部存储级契约场景。 */
@@ -49,6 +53,10 @@ async function openStore(databaseName: string): Promise<JobBoardStore> {
 }
 
 const api: HarnessApi = {
+  invitations: name => verifyInvitationLifecycle({ openStore: () => openStore(name) }),
+  restorePromotion: async (name, backup) => verifyPromotionRestore(await openStore(name), backup),
+  concurrentInterviews: name => verifyConcurrentInterviews({ openStore: () => openStore(name) }),
+
   async restoreV1(databaseName, backup) {
     const store = await openStore(databaseName);
     const result = await store.importBackup(backup);

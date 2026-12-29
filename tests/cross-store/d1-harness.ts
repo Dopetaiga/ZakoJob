@@ -24,6 +24,8 @@ export interface D1WorkerHandle {
   createOwnerStore(options?: { faultDropResponse?: boolean }): Promise<JobBoardStore>;
   /** 以其他身份创建客户端：数据路径应被明确拒绝。 */
   createForeignStore(): Promise<JobBoardStore>;
+  /** 只用于在隔离库内注入事务故障并核对物理记录。 */
+  database(): Promise<D1Database>;
   restart(): Promise<void>;
   close: () => Promise<void>;
 }
@@ -69,6 +71,10 @@ export async function startD1Worker(): Promise<D1WorkerHandle> {
   }
 
   return {
+    async database() {
+      return await mf.getD1Database('DB') as unknown as D1Database;
+    },
+
     async createOwnerStore(options = {}) {
       let doFetch: typeof fetch = ownerFetch;
       if (options.faultDropResponse) {

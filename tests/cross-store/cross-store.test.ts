@@ -19,6 +19,10 @@ import { verifyBackupShape, verifyEndedNonEmptyTarget, type RestoreVerification 
 import type { BackupFile } from '../../src/data/index.ts';
 import { startD1Worker, type D1WorkerHandle } from './d1-harness.ts';
 import { legacyBackup, verifyReopenedBackup, verifyRoundCorrections } from './v1-applications.ts';
+import {
+  secondInterview, startWithFirstInterview, verifyConcurrentInterviews, verifyInvitationLifecycle,
+  verifyPromotionRestore,
+} from './invitation-scenarios.ts';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 /** 含时间戳的运行证据：gitignored 的根 test-results/cross-store，不入库。 */
@@ -92,6 +96,77 @@ before(async () => {
 after(async () => {
   await browser?.close();
   await server?.close();
+});
+
+it('v0.4 IndexedDB 两连接竞争同一版本，邀请与晋级共同提交和撤回', async () => {
+  const context = await browser.newContext();
+  try {
+    await callHarness(await openHarnessPage(context), 'concurrentInterviews', SCENARIO_DB);
+  } finally {
+    await context.close();
+  }
+});
+
+it('v0.4 IndexedDB 与 D1 共用邀请操作，往返备份保留可撤回的晋级且无私有资料', async () => {
+  const context = await browser.newContext();
+  const worker = await startD1Worker();
+  try {
+    const page = await openHarnessPage(context);
+    const local = await callHarness(page, 'invitations', DATA_DB) as BackupFile;
+    const site = await verifyPromotionRestore(await worker.createOwnerStore(), local);
+    await worker.restart();
+    const migrated = await callHarness(page, 'restorePromotion', RESTORED_DB, site);
+    assert.deepEqual(migrated, local);
+  } finally {
+    await context.close();
+    await worker.close();
+  }
+
+  const source = await startD1Worker();
+  const fresh = await browser.newContext();
+  try {
+    const backup = await verifyInvitationLifecycle({ openStore: () => source.createOwnerStore() });
+    assert.deepEqual(await callHarness(await openHarnessPage(fresh), 'restorePromotion', RESTORED_DB, backup), backup);
+  } finally {
+    await fresh.close();
+    await source.close();
+  }
+});
+
+it('v0.4 D1 两客户端并发晋级只提交成功一场', async () => {
+  const worker = await startD1Worker();
+  try {
+    await verifyConcurrentInterviews({ openStore: () => worker.createOwnerStore() });
+  } finally {
+    await worker.close();
+  }
+});
+
+it('v0.4 D1 二面回包丢失后重启并核对，原事件重试不重复追加或晋级', async () => {
+  const worker = await startD1Worker();
+  try {
+    await startWithFirstInterview(await worker.createOwnerStore());
+    const dropping = await worker.createOwnerStore({ faultDropResponse: true });
+    assert.deepEqual(await dropping.submitJobCommand(secondInterview), { status: 'unconfirmed' });
+    await worker.restart();
+    const reader = await worker.createOwnerStore();
+    const { jobId, nodeId } = secondInterview;
+    const saved = await reader.getJob(jobId);
+    assert.ok(saved.ok && saved.value);
+    assert.equal(saved.value.version, 3);
+    assert.equal(saved.value.flow.length, 2);
+    const previous = saved.value.flow[0];
+    assert.ok(previous.kind === 'interview');
+    assert.deepEqual(previous.passedBy, { nodeId, previousStatus: 'pending' });
+    const detail = await reader.getInvitation!(jobId, nodeId);
+    assert.ok(detail.ok && detail.value);
+    assert.deepEqual(detail.value.messages.map(m => m.eventId), [secondInterview.invitation.eventId]);
+    assert.deepEqual(await reader.submitJobCommand(secondInterview), { status: 'confirmed', job: saved.value });
+    assert.deepEqual(await reader.getJob(jobId), saved);
+    assert.deepEqual(await reader.getInvitation!(jobId, nodeId), detail);
+  } finally {
+    await worker.close();
+  }
 });
 
 it('v0.3 旧版 v1 备份经 IndexedDB → D1 → IndexedDB 重开后保留申请状态并按实读节点推算', async () => {
