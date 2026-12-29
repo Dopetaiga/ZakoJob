@@ -3,15 +3,15 @@ import type {
   InvitationDetail, InvitationFields, InvitationFieldsPatch, InvitationMessage, InvitationSource, InvitationTarget,
 } from './invitations.ts';
 import type { NormalizedInvitation } from './invitation-input.ts';
-import { sameInterviewTime } from './invitation-entry.ts';
+import { checkMeetingLinks, sameInterviewTime } from './invitation-entry.ts';
 import { projectDeadline } from './project-deadline.ts';
 
 /** 标识变化时另查同岗安排。有可能是转发的通知交还用户，不把疑似重复当成已保存。 */
-export function possibleRepeatedInterview(job: Job, when?: Deadline): boolean {
+export function possibleRepeatedInterview(job: Job, when?: Deadline, explicitRound?: string): boolean {
   return job.flow.some(node => {
     if (node.kind !== 'interview') return false;
     const saved = node.scheduledAt;
-    if (!saved || !when) return true;
+    if (!saved || !when) return !explicitRound || explicitRound.trim() === node.round;
     if (saved.precision === 'date' || when.precision === 'date') return saved.date === when.date;
     if (saved.date === when.date && saved.time === when.time) return true;
     const first = projectDeadline(saved, 'UTC');
@@ -49,6 +49,10 @@ export function updateInvitationDetail(
   if (keepEntry && (original?.entryStatus !== 'active' || !original.fields.entryUrl ||
       patch?.format === 'offline' || (patch?.entryUrl !== undefined && patch.entryUrl !== original.fields.entryUrl))) {
     return { ok: false, message: '当前没有可沿用的有效入口，或提交了不同入口，请核对。' };
+  }
+  if (keepEntry && message && original?.fields.entryUrl && !patch?.entryUrl) {
+    const issue = checkMeetingLinks(original.fields.entryUrl, message.links, source);
+    if (issue) return { ok: false, message: issue };
   }
   if (!input && (!original || !moved || keepEntry || original.entryStatus !== 'active')) {
     return { ok: true, detail: original };

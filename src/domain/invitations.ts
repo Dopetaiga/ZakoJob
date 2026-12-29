@@ -1,4 +1,17 @@
-/** 私有场次资料独立于 Job、流程节点和可导出的偏好。 */
+/**
+ * 私有邀请领域入口。邀请只通过 jobId、nodeId 与面试关联，岗位仍是轮次、
+ * 时间、时区、状态和版本的唯一来源。列表用 invitationState，详情只按需读取。
+ *
+ * 手动填写只提交本次更正的字段，null 表示明确清空。保存原文需逐封确认
+ * complete，缺少头信息时标为手动补充。助手提交必须保留完整头信息和发送偏移量。
+ * 单封上限 256 KiB，按规范化后包含头、正文、链接映射和元数据的 JSON 的
+ * UTF-8 字节数计算。每个原始文本或 HTML 表示也受同一上限约束，超限整次拒绝。
+ *
+ * 原文及 links 始终作可复制的纯文本处理。只在用户明确选择或通知已核实后
+ * 写入 fields.entryUrl。展示一键入口前调用 getInvitationEntry，禁止从历史信件推导。
+ * 事件键用 1 至 160 个英文字母、数字、点、下划线、冒号或短横线，不能含邮箱地址。
+ * 来源键、回执、授权与详情不进入普通岗位、预填链接或备份。
+ */
 import type { FlowNodeId, JobId } from './types.ts';
 
 export {
@@ -69,7 +82,7 @@ export interface InvitationMessage extends InvitationHeaders {
 export interface InvitationDetail extends InvitationState {
   fields: InvitationFields;
   sources: Partial<Record<keyof InvitationFields, InvitationSource>>;
-  /** 按发送时刻倒序，同刻保持录入顺序。 */
+  /** 按发送时刻倒序，同刻保持录入顺序。未知发送时间的手动材料排在最后。 */
   messages: readonly InvitationMessage[];
 }
 
