@@ -93,7 +93,7 @@ function checkDeadline(
     checkFields(check, path, value, ['precision', 'date']);
     const message = validateDeadlineFormat({ precision: 'date', date });
     if (message) {
-      issues.push({ path, message: '请输入有效的日历日期。' });
+      issues.push({ path, message });
       return null;
     }
     return { precision: 'date', date };
@@ -106,7 +106,7 @@ function checkDeadline(
   const time = value.time;
   const message = validateDeadlineFormat({ precision: 'datetime', date, time });
   if (message) {
-    issues.push({ path, message: '请输入有效的日历日期和时刻。' });
+    issues.push({ path, message });
     return null;
   }
   if (value.timeZone !== undefined) {
