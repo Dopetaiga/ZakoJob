@@ -24,6 +24,7 @@ export interface D1WorkerHandle {
   createOwnerStore(options?: { faultDropResponse?: boolean }): Promise<JobBoardStore>;
   /** 以其他身份创建客户端：数据路径应被明确拒绝。 */
   createForeignStore(): Promise<JobBoardStore>;
+  restart(): Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -40,29 +41,31 @@ export async function startD1Worker(): Promise<D1WorkerHandle> {
     logLevel: 'silent',
   });
 
-  const mf = new Miniflare({
+  const script = await fs.readFile(bundlePath, 'utf8');
+  const start = () => new Miniflare({
     modules: true,
     // 直接注入打包产物内容：Windows 下 workerd 对临时目录的 scriptPath
     // 模块解析会报「can't use .. to break out of starting directory」。
-    script: await fs.readFile(bundlePath, 'utf8'),
+    script,
     compatibilityDate: '2026-07-30',
     bindings: { OWNER_USER_ID },
     d1Databases: ['DB'],
+    d1Persist: path.join(workDir, 'd1'),
   });
 
-  const dispatch = mf.dispatchFetch.bind(mf);
+  let mf = start();
 
   function ownerFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
     // 生产由站点平台注入可信身份头；测试替身在此等价注入
     const headers = new Headers(init?.headers);
     headers.set('oai-authenticated-user-id', OWNER_USER_ID);
-    return dispatch(input as string, { ...init, headers } as never) as unknown as Promise<Response>;
+    return mf.dispatchFetch(input as string, { ...init, headers } as never) as unknown as Promise<Response>;
   }
 
   function foreignFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
     const headers = new Headers(init?.headers);
     headers.set('oai-authenticated-user-id', 'somebody-else');
-    return dispatch(input as string, { ...init, headers } as never) as unknown as Promise<Response>;
+    return mf.dispatchFetch(input as string, { ...init, headers } as never) as unknown as Promise<Response>;
   }
 
   return {
@@ -87,6 +90,11 @@ export async function startD1Worker(): Promise<D1WorkerHandle> {
         apiBaseUrl: 'http://d1-instance.test/',
         fetch: foreignFetch,
       });
+    },
+
+    async restart() {
+      await mf.dispose();
+      mf = start();
     },
 
     async close() {

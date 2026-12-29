@@ -62,6 +62,7 @@ import {
   getContextualJobActions,
   getJobCategory,
   getLatestStep,
+  inferNextInterviewRound,
   normalizeCompanyGroupKey,
   resolveEffectiveLayout,
   sanitizeHttpUrl,
@@ -557,6 +558,32 @@ function createMemoryDomainStore(): {
 }
 
 describe('前端格式、安全校验与期限精度', () => {
+  it('未指定新轮次时，工作台与快捷动作都按当前节点推算，改名与撤回后立即重算', () => {
+    const suggest = (...rounds: string[]) => {
+      const steps = rounds.map((roundLabel, index) => ({
+        id: String(index), kind: 'interview' as const, status: 'completed' as const, roundLabel,
+      }));
+      const action = getContextualJobActions({
+        id: 'rounds', version: 1, company: '云杉', position: '开发', starred: false,
+        result: null, steps: steps.length ? steps : [{ id: 'apply', kind: 'applied' }],
+      }).find(item => item.actionId === 'interview');
+      assert.ok(action?.kind === 'append-step' && action.input.kind === 'interview');
+      assert.equal(action.input.roundLabel, inferNextInterviewRound(steps));
+      return action.input.roundLabel;
+    };
+    assert.equal(suggest(), '一面');
+    assert.equal(suggest('二面'), '三面');
+    assert.equal(suggest('技术面', '技术面'), '三面');
+    const rounds = ['一面', '四面'];
+    assert.equal(suggest(...rounds), '五面');
+    rounds.pop();
+    assert.equal(suggest(...rounds), '二面');
+    rounds[0] = '三面';
+    assert.equal(suggest(...rounds), '四面');
+    assert.equal(suggest('终面'), '加面');
+    assert.equal(suggest('加面'), '加面');
+  });
+
   it('仅允许 http/https 外链并保留日期或时刻精度', () => {
     assert.equal(
       sanitizeHttpUrl('https://jobs.example.com/p/42'),
