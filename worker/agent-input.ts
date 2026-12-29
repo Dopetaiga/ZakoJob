@@ -30,7 +30,7 @@ function requireText(value: unknown): asserts value is string {
   if (/(?:^|\n)\s*(?:from|sent|subject|发件人|邮件主题|原始邮件)\s*[:：]/im.test(text) ||
       /(?:会议链接|入会地址|面试链接|邮件原文)\s*[:：]/i.test(text) ||
       /(?:entryUrl|meetingUrl|joinUrl|access_token|agent_api_token|authorization|api_key|mailBody|emailBody|x-zakojob-(?:connection|confirmation))["']?\s*[:=]/i.test(text) ||
-      /https?:\/\/(?:[^\s/]+\.)?(?:(?:meet|meeting|rooms?|zoom|teams)\.|[^\s/]+\/[^\s?#]*(?:\bjoin\b|meetup-join|\bmeeting\b))/i.test(text)) {
+      /https?:\/\/(?:[^\s/]+\.)?(?:(?:meet|meeting|rooms?|zoom|teams)\.|[^\s/]+\/[^\s?#]*\b(?:join|meet|meeting|rooms?|conference)\b)/i.test(text)) {
     throw new AgentInputError('普通岗位字段不可包含邀请或凭据。', 403);
   }
 }
@@ -125,10 +125,17 @@ function parseInvitation(args: Fields, allowKeepEntry: boolean): AgentInvitation
   const { policyVersion, keepEntry, ...input } = value;
   requireVersion(policyVersion);
   if (keepEntry !== undefined) requireBoolean(keepEntry);
-  if (input.eventId === args.nodeId) throw new AgentInputError('来信和场次须使用独立标识。');
+  if ([args.nodeId, args.jobId, args.newJobId].includes(input.eventId)) {
+    throw new AgentInputError('来信和岗位、场次须使用独立标识。');
+  }
   const issue = validateInvitationInput(input, true);
   if (issue) throw new AgentInputError(issue);
-  return { policyVersion, input: input as unknown as InvitationInput, keepEntry };
+  const invitation = input as unknown as InvitationInput;
+  const url = invitation.fields?.entryUrl;
+  if (url && typeof args.postingUrl === 'string' && new URL(url).href === new URL(args.postingUrl).href) {
+    throw new AgentInputError('不能将入会地址作为招聘链接。', 403);
+  }
+  return { policyVersion, input: invitation, keepEntry };
 }
 
 export interface Progress {
