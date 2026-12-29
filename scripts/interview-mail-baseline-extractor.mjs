@@ -65,7 +65,7 @@ const SURVEY_RE =
   /满意度问卷|体验问卷|面试(?:体验)?(?:调研|问卷|反馈|评价)|填写(?:满意度)?问卷|feedback\s+survey|candidate\s+(?:experience\s+)?survey|rate\s+your\s+interview/i;
 
 const TENTATIVE_RESCHEDULE_RE =
-  /备选时间|尚未确认|暂未确认|未最终确认|是否方便|方便吗|可行吗|可以吗|有空吗|行程冲突|能否.{0,12}(?:改|调整)|申请改期|proposed\s+(?:time|slot)|tentative|would\s+.{0,24}\s+work\s+for\s+you|please\s+(?:let\s+us\s+know|confirm)\s+(?:your\s+)?availability/i;
+  /备选时间|尚未确认|暂未确认|未最终确认|是否方便|方便吗|可行吗|可以吗|有空吗|行程冲突|能否.{0,12}(?:改|调整)|proposed\s+(?:time|slot)|tentative|would\s+.{0,24}\s+work\s+for\s+you|please\s+(?:let\s+us\s+know|confirm)\s+(?:your\s+)?availability/i;
 
 const CLARIFICATION_RE =
   /请问(?:是)?哪|哪一个岗位|哪个岗位|哪场面试|原面试安排在什么时间|能否(?:先)?帮忙查|which\s+(?:position|role|interview)|could\s+you\s+(?:please\s+)?clarify/i;
@@ -623,7 +623,15 @@ export function extractInterviewMail(message) {
   }
 
   // 3. Post-interview survey / feedback.
-  if (SURVEY_RE.test(`${subject}\n${primaryText}`)) {
+  // Genuine invitations often include a footer link to a post-interview survey, so
+  // classify as survey if the subject itself indicates a survey, OR if the body mentions
+  // a survey without strong confirmed-invitation / meeting-entry signals.
+  const subjectIsSurvey = SURVEY_RE.test(subject);
+  const bodyIsSurvey = SURVEY_RE.test(primaryText);
+  const hasStrongInviteBody =
+    /邀请(?:您|你)参加|面试定于|面试时间[：:]|interview\s+invitation|invited\s+to\s+(?:an?\s+)?interview/i.test(primaryText)
+    || selectEntryLink(anchors, null).entryLinkIndex !== null;
+  if (subjectIsSurvey || (bodyIsSurvey && !hasStrongInviteBody)) {
     return {
       prediction: { id, classification: 'survey', decision: 'ignore', interview: null },
       fingerprint: null,
@@ -822,18 +830,42 @@ async function main() {
         'Usage: node scripts/interview-mail-baseline-extractor.mjs [--input <messages.json>] < messages.json\n',
       );
       process.exit(0);
+    } else {
+      process.stderr.write('Extractor error: Unsupported CLI option.\n');
+      process.exit(1);
     }
   }
 
-  const raw = (inputPath ? readFileSync(inputPath, 'utf8') : await readStdinUtf8()).replace(/^\uFEFF/, '');
-  const messages = JSON.parse(raw);
+  let raw;
+  try {
+    raw = (inputPath ? readFileSync(inputPath, 'utf8') : await readStdinUtf8()).replace(/^\uFEFF/, '');
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'IO_ERROR';
+    process.stderr.write(`Extractor error: Failed to read input (${code}).\n`);
+    process.exit(1);
+  }
+
+  let messages;
+  try {
+    messages = JSON.parse(raw);
+  } catch {
+    process.stderr.write('Extractor error: Invalid JSON input.\n');
+    process.exit(1);
+  }
+
+  if (!Array.isArray(messages)) {
+    process.stderr.write('Extractor error: Input must be a JSON array.\n');
+    process.exit(1);
+  }
+
   const predictions = extractInterviewMails(messages);
   process.stdout.write(`${JSON.stringify(predictions, null, 2)}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
-    process.stderr.write(`Extractor error: ${error instanceof Error ? error.message : String(error)}\n`);
+    const name = error instanceof Error ? error.name : 'Error';
+    process.stderr.write(`Extractor error: Unexpected failure (${name}).\n`);
     process.exit(1);
   });
 }
