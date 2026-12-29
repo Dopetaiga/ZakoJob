@@ -17,19 +17,10 @@ import {
   type OutcomeStatus,
   type TimeZoneName,
 } from '../../domain/index.ts';
-import { dispatchCreateJobCommand, dispatchJobCommand } from '../../data/commands.ts';
-import { invitationState } from '../../data/invitations.ts';
-import { createDemoInvitations } from './invitation-samples.ts';
-import {
-  BACKUP_FORMAT,
-  BACKUP_VERSION,
-  defaultBoardPreferences,
-  type BoardPreferences,
-  type CommandOutcome,
-  type InvitationDetail,
-  type JobBoardStore,
-  type LogStepPayload,
-} from '../../data/contract.ts';
+import { dispatchJobCommand } from '../../data/commands.ts';
+import type { LogStepPayload } from '../../data/contract.ts';
+import { createDemoInvitations, type DemoInvitation } from './invitation-samples.ts';
+export { createIsolatedDemoStore } from './isolated-demo-store.ts';
 
 export const SCHEDULE_DEMO_TODAY = '2026-11-27';
 
@@ -56,7 +47,7 @@ export interface ScheduleScenarioDef {
   readonly id: ScheduleScenarioId;
   readonly label: string;
   readonly createJobs: () => Job[];
-  readonly createInvitations?: () => InvitationDetail[];
+  readonly createInvitations?: () => DemoInvitation[];
 }
 
 function dt(date: string, time: string, timeZone: TimeZoneName = TZ): Deadline {
@@ -726,83 +717,4 @@ export const DEFAULT_SCHEDULE_SCENARIO_ID: ScheduleScenarioId = 'dense-month';
 export function resolveScheduleScenario(rawId: string | null | undefined): ScheduleScenarioDef {
   const found = SCHEDULE_SCENARIOS.find((s) => s.id === rawId);
   return found ?? SCHEDULE_SCENARIOS[0]!;
-}
-
-/**
- * 完全隔离的内存存储适配器：支持真实岗位卡与弹窗的所有领域命令，不读写 IndexedDB、localStorage 或服务端 API。
- */
-export function createIsolatedDemoStore(initialJobs: Job[], initialInvitations: InvitationDetail[] = []): JobBoardStore {
-  let jobs: Job[] = orderJobList(structuredClone(initialJobs));
-  const invitations = structuredClone(initialInvitations);
-  let prefs: BoardPreferences = defaultBoardPreferences();
-
-  return {
-    // 演示存储与 IndexedDB 行为一致（本地写完即确认），不使用 Sites 网络模式。
-    mode: 'indexeddb',
-    async listJobs() {
-      return { ok: true, value: structuredClone(jobs) };
-    },
-    async getJob(jobId) {
-      return { ok: true, value: structuredClone(jobs.find((j) => j.id === jobId) ?? null) };
-    },
-    async listInvitationStates() {
-      return { ok: true, value: invitations.map(invitationState) };
-    },
-    async getInvitation(jobId, nodeId) {
-      const detail = invitations.find(item => item.jobId === jobId && item.nodeId === nodeId);
-      return { ok: true, value: structuredClone(detail ?? null) };
-    },
-    async submitJobCommand(cmd): Promise<CommandOutcome> {
-      // 命令执行统一复用数据层的分发函数，避免在演示台复制领域动作路由。
-      const res: JobActionResult =
-        cmd.kind === 'create-job'
-          ? dispatchCreateJobCommand(cmd)
-          : (() => {
-              const existing = jobs.find((j) => j.id === cmd.jobId);
-              if (!existing) {
-                return {
-                  ok: false as const,
-                  failure: {
-                    reason: 'invalidInput' as const,
-                    message: '岗位不存在',
-                  },
-                };
-              }
-              return dispatchJobCommand(existing, cmd);
-            })();
-
-      if (!res.ok) return { status: 'rejected', failure: res.failure };
-      jobs = orderJobList(jobs.map((j) => (j.id === res.job.id ? res.job : j)));
-      return { status: 'confirmed', job: res.job };
-    },
-    async getPreferences() {
-      return { ok: true, value: prefs };
-    },
-    async savePreferences(patch) {
-      prefs = {
-        shared: patch.shared ?? prefs.shared,
-        mobile: patch.mobile ?? prefs.mobile,
-        desktop: patch.desktop ?? prefs.desktop,
-      };
-      return { status: 'confirmed', preferences: prefs };
-    },
-    async exportSnapshot() {
-      return {
-        ok: true,
-        backup: {
-          format: BACKUP_FORMAT,
-          version: BACKUP_VERSION,
-          applications: orderJobList(jobs),
-          preferences: prefs,
-        },
-      };
-    },
-    async importBackup() {
-      return {
-        status: 'rejected',
-        reason: 'targetNotEmpty',
-        message: '演示样例不支持导入覆盖。',
-      };
-    },
-  };
 }
