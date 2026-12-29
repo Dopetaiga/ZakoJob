@@ -77,7 +77,7 @@ export function createStepFormDialog(
   dialogOptions?: CreateStepFormDialogOptions,
 ): StepFormDialogHandle {
   const dialog = document.createElement('dialog');
-  dialog.className = 'zj-dialog';
+  dialog.className = 'zj-dialog zj-dialog-step';
   dialog.setAttribute('aria-label', '进展环节表单');
 
   const form = document.createElement('form');
@@ -477,7 +477,8 @@ export function createStepFormDialog(
       if (prefill.date) dateInput.value = prefill.date;
       if (prefill.time) clockInput.value = prefill.time;
       interviewStatusSelect.value = 'pending';
-      titleEl.textContent = `核对进展 · ${getJobDisplayName(job)}`;
+      const target = [job.company, job.position].filter(Boolean).join(' · ') || getJobDisplayName(job);
+      titleEl.textContent = `核对进展 · ${target}`;
       contextBanner.textContent = prefill.time && !prefill.timeZone
         ? '链接未注明时区。请核对下方默认的设备时区，必要时修改后再登记。'
         : '请核对进展与时间，再确认登记。';

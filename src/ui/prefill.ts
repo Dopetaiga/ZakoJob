@@ -74,7 +74,7 @@ function readOptionalString(
 
 function readPostingUrl(source: Record<string, unknown>): string | undefined | null {
   const url = readOptionalString(source, 'url', PREFILL_MAX_URL_LENGTH);
-  if (url === undefined) return undefined;
+  if (url === undefined || url === '') return undefined;
   const safeUrl = sanitizeHttpUrl(url);
   if (!safeUrl || safeUrl.length > PREFILL_MAX_URL_LENGTH) return null;
   const parsed = new URL(safeUrl);
@@ -183,7 +183,7 @@ function parseLogStep(source: Record<string, unknown>): LogStepPrefill | null {
   const position = readOptionalString(source, 'position', PREFILL_MAX_SHORT_TEXT_LENGTH);
   const step = parseStep(source.step);
   if (jobId === null || jobId === '' || url === null || company === null || position === null || !step) return null;
-  if (!jobId && !url && !company) return null;
+  if (!jobId && !url && !company && !position) return null;
 
   return {
     mode: 'log-step',
