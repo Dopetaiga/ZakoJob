@@ -63,7 +63,7 @@ test('两入口分别验权，配置、身份及来源错误时均无岗位数�
     const response = await post(base, path, discover, { ...headers, Origin: base });
     assert.deepEqual((await response.json()).result.supportedVersions, ['2026-07-28']);
     const list = await post(base, path, { ...discover, method: 'tools/list' }, headers);
-    assert.equal((await list.json()).result.tools.length, 7);
+    assert.equal((await list.json()).result.tools.length, 8);
     for (const name of ['record-outcome', 'remove-latest-step', 'set-star', 'backup', 'preferences']) {
       const denied = await post(base, path, { ...read, params: { name, arguments: {} } }, headers);
       assert.equal((await denied.json()).error.code, -32602);
@@ -171,6 +171,24 @@ test('三份隔离 D1 的 HTTP、通用 MCP、原生 MCP 对照七个工具，�
   assert.equal(job.version, 5);
   assert.equal(job.starred, true);
   assert.equal(job.flow.length, 1);
+
+  const second = { jobId, nodeId: 'second-interview', expectedVersion: job.version,
+    step: { kind: 'interview', scheduledAt: { ...when, date: '2027-01-08' } } };
+  await compare('record_progress', { ...second, step: { ...second.step, passedBy: {} } }, 'rejected', 403);
+  await compare('record_progress', { ...second, step: { ...second.step, sameRound: 'yes' } }, 'rejected', 400);
+  const promoted = await compare('record_progress', second);
+  assert.deepEqual(promoted.job.flow[0].passedBy, { nodeId: second.nodeId, previousStatus: 'pending' });
+  assert.equal(promoted.job.flow[1].round, '二面');
+  assert.equal((await compare('get_schedule', { activeOnly: true })).schedule.length, 1);
+  await compare('record_progress', second, 'alreadyRecorded');
+  const extra = { jobId, nodeId: 'extra-interview', expectedVersion: promoted.job.version,
+    step: { kind: 'interview', round: '二面', sameRound: true, scheduledAt: { ...when, date: '2027-01-09' } } };
+  const added = await compare('record_progress', extra);
+  assert.deepEqual(added.job.flow.slice(0, 2), promoted.job.flow);
+  assert.equal(added.job.flow[2].sameRound, true);
+  await compare('record_progress', extra, 'alreadyRecorded');
+  await compare('record_progress', { ...extra, step: { ...extra.step, sameRound: false } }, 'needsConfirmation', 409);
+  assert.equal((await compare('get_job', { jobId })).job.version, added.job.version);
 });
 
 test('MCP 建档登记后回包丢失，按稳定 ID 重读并重试只保留一个节点', async t => {

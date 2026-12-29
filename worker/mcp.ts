@@ -2,7 +2,7 @@ import { agentTools } from './mcp-tools.ts';
 
 const MODERN = '2026-07-28';
 const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
-const serverInfo = { name: 'ZakoJob', version: '0.3' };
+const serverInfo = { name: 'ZakoJob', version: '0.4' };
 const capabilities = { tools: {} };
 const headers = { 'Cache-Control': 'no-store' };
 
