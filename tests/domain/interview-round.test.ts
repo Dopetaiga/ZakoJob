@@ -16,7 +16,7 @@ function saved(result: JobActionResult): Job {
   return result.job;
 }
 
-it('空流程省略轮次从一面开始，笔试、更正和改期不计场次，新邀请不完成上一场', () => {
+it('空流程从一面开始，未写轮次的新面试跳过笔试和更正，原时间不变且只推进一个版本', () => {
   assert.equal(inferNextInterviewRound([]), '一面');
   const first = saved(logInterviewStep(empty, 1, {}, { generateId: () => 'first' }));
   const assessed = saved(updateAssessmentStep({
@@ -27,12 +27,17 @@ it('空流程省略轮次从一面开始，笔试、更正和改期不计场次�
   }));
   const next = saved(logInterviewStep(changed, 4, {}, { generateId: () => 'second' }));
   assert.deepEqual(next.flow, [
-    { kind: 'interview', id: 'first', round: '一面', status: 'pending',
+    { kind: 'interview', id: 'first', round: '一面', status: 'done',
+      passedBy: { nodeId: 'second', previousStatus: 'pending' },
       scheduledAt: { precision: 'date', date: '2026-12-10' } },
     { kind: 'assessment', id: 'test', completed: true },
     { kind: 'interview', id: 'second', round: '二面', status: 'pending' },
   ]);
-  assert.equal(changed.flow.length, 2);
+  assert.equal(next.version, 5);
+  assert.equal(next.outcome, null);
+  assert.deepEqual(saved(removeLatestStep(next, 5, 'second')).flow, changed.flow);
+  assert.deepEqual(changed.flow[0], { kind: 'interview', id: 'first', round: '一面',
+    status: 'pending', scheduledAt: { precision: 'date', date: '2026-12-10' } });
 });
 
 it('首条二面后跳轮，撤回、改名后按留下的历史重算；终面、加面之后继续加面', () => {
@@ -62,10 +67,33 @@ it('同名技术面保留各自的时间与独立 ID，后续按实际场数推�
   }
   const third = saved(logInterviewStep(job, job.version, {}, options));
   assert.deepEqual(third.flow, [
-    { kind: 'interview', id: 'tech-1', round: '技术面', status: 'pending',
+    { kind: 'interview', id: 'tech-1', round: '技术面', status: 'done',
+      passedBy: { nodeId: 'tech-2', previousStatus: 'pending' },
       scheduledAt: { precision: 'date', date: '2026-12-09' } },
-    { kind: 'interview', id: 'tech-2', round: '技术面', status: 'pending',
+    { kind: 'interview', id: 'tech-2', round: '技术面', status: 'done',
+      passedBy: { nodeId: 'tech-3', previousStatus: 'pending' },
       scheduledAt: { precision: 'date', date: '2026-12-11' } },
     { kind: 'interview', id: 'tech-3', round: '三面', status: 'pending' },
   ]);
+  const two = saved(removeLatestStep(third, third.version, 'tech-3'));
+  assert.deepEqual(two.flow, job.flow);
+  const one = saved(removeLatestStep(two, two.version, 'tech-2'));
+  assert.deepEqual(one.flow, [{ kind: 'interview', id: 'tech-1', round: '技术面',
+    status: 'pending', scheduledAt: { precision: 'date', date: '2026-12-09' } }]);
+});
+
+it('仅明确同轮加试阻止晋级，事后更正只恢复它触发的上一场', () => {
+  const first = saved(logInterviewStep(empty, 1, {}, { generateId: () => 'first' }));
+  const extra = { generateId: () => 'extra' };
+  const added = saved(logInterviewStep(first, 2, { round: '加面', sameRound: true }, extra));
+  assert.deepEqual(added.flow, [
+    ...first.flow,
+    { kind: 'interview', id: 'extra', round: '加面', status: 'pending', sameRound: true },
+  ]);
+  const second = saved(logInterviewStep(first, 2, { round: '加面', sameRound: false }, extra));
+  assert.deepEqual(second.flow[0], { ...first.flow[0], status: 'done',
+    passedBy: { nodeId: 'extra', previousStatus: 'pending' } });
+  const corrected = saved(updateInterviewStep(second, 3, 'extra', { sameRound: true }));
+  assert.deepEqual(corrected.flow, added.flow);
+  assert.deepEqual(saved(removeLatestStep(corrected, 4, 'extra')).flow, first.flow);
 });

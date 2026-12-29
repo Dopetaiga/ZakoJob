@@ -12,6 +12,7 @@ import {
 import { createIcon } from '../icons.ts';
 import type { CreateJobPrefill } from '../prefill.ts';
 import { handleFocusTrapTab } from '../focus.ts';
+import { createStepInvitationButton } from './invitation-button.ts';
 import type { JobBoardCallbacks, JobCardData, JobDetailsDraft } from '../types.ts';
 
 export type JobFormSubmitPayload =
@@ -519,11 +520,20 @@ export function createJobDetailDialog(callbacks?: JobBoardCallbacks): JobDetailD
       const editable = isEditableStepKind(step.kind);
       const canWithdraw = step === job.steps.at(-1) && callbacks?.onRemoveLatestStep;
       if ((editable || canWithdraw) && callbacks?.onRequestEditStep) {
-        history.append(button(
+        const edit = button(
           `edit-${step.id}`,
           `${label} · ${editable ? '编辑' : '操作'}`,
           () => callbacks.onRequestEditStep?.(job, step),
-        ));
+        );
+        const invitation = createStepInvitationButton(job, step, callbacks);
+        if (invitation) {
+          const row = document.createElement('div');
+          row.className = 'zj-history-invitation';
+          row.append(edit, invitation);
+          history.append(row);
+        } else {
+          history.append(edit);
+        }
       } else {
         const row = document.createElement('span');
         row.textContent = label;

@@ -130,7 +130,7 @@ export function mountScheduleDemo(container: HTMLElement): {
 
   const sceneNav = document.createElement('nav');
   sceneNav.className = 'zj-schedule-demo-scenes';
-  sceneNav.setAttribute('aria-label', '十种日程场景');
+  sceneNav.setAttribute('aria-label', '日程场景');
 
   const tools = document.createElement('div');
   tools.className = 'zj-schedule-demo-tools';
@@ -207,7 +207,7 @@ export function mountScheduleDemo(container: HTMLElement): {
     }
 
     appHandle?.destroy();
-    const store = createIsolatedDemoStore(activeScenario.createJobs());
+    const store = createIsolatedDemoStore(activeScenario.createJobs(), activeScenario.createInvitations?.());
     appHandle = createJobBoardApp({
       container: boardHost,
       store,
