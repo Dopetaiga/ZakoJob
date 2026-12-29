@@ -2488,12 +2488,14 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
         starred: true,
       });
 
+      // 让月历选中面试所在的本地日期。上海 27 日 15:00 在洛杉矶仍是 26 日。
+      const interviewInstant = new Date('2026-11-27T15:00:00+08:00');
       const container = new MockElement('div') as unknown as HTMLElement;
       const app = createJobBoardApp({
         container,
         store: mem.store,
         forceDevice: 'desktop',
-        scheduleToday: new Date(2026, 10, 27, 12, 0, 0),
+        scheduleToday: interviewInstant,
       });
       await new Promise((r) => setTimeout(r, 20));
       const root = container as unknown as MockElement;
@@ -2524,7 +2526,7 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
         container: container2,
         store: mem.store,
         forceDevice: 'desktop',
-        scheduleToday: new Date(2026, 10, 27, 12, 0, 0),
+        scheduleToday: interviewInstant,
       });
       await new Promise((r) => setTimeout(r, 20));
       const root2 = container2 as unknown as MockElement;
@@ -2584,7 +2586,8 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
       // 5. 从月历定位折叠公司内的岗位时自动展开并高亮
       const calEventBtn = root2.querySelector(
         '.zj-workspace-calendar [data-action="locate-schedule-event"][data-job-id="grp-qh-1"]',
-      )!;
+      );
+      assert.ok(calEventBtn, '月历选中面试所在的本地日期后应能定位来源岗位');
       calEventBtn.click();
       assert.equal(
         root2.querySelector('[data-company-key="青禾科技"] .zj-company-group-header')!.getAttribute('aria-expanded'),
