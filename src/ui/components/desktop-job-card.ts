@@ -14,7 +14,7 @@ import {
   sortJobsByStar,
 } from '../format.ts';
 import type { BoardHandle, JobBoardCallbacks, JobCardData } from '../types';
-import { createCompanyGroupElement, createJobIdentity } from './job-identity.ts';
+import { createCompanyGroupElement, createJobIdentity, getJobIdentityLabel } from './job-identity.ts';
 import { createEmptyBoardState } from './empty-state';
 import {
   createCardActionsGroup,
@@ -83,6 +83,8 @@ export function createDesktopJobCard(options: DesktopJobCardOptions): HTMLElemen
     onOpenOutcomeMenu: onOpenOutcomeMenu ?? onOpenMenu,
     className: 'zj-desktop-actions',
   });
+  actions.setAttribute('role', 'group');
+  actions.setAttribute('aria-label', `${getJobIdentityLabel(job)}的操作`);
 
   card.append(identity, middleEl, actions);
   return card;
@@ -243,16 +245,6 @@ export function createDesktopJobBoard(
       );
       return;
     }
-
-    const columns = document.createElement('div');
-    columns.className = 'zj-list-columns';
-    columns.setAttribute('aria-hidden', 'true');
-    for (const title of ['公司与岗位', '过往进展', '最新进展', '操作']) {
-      const label = document.createElement('span');
-      label.textContent = title;
-      columns.append(label);
-    }
-    root.append(columns);
 
     const list = document.createElement('div');
     list.className = 'zj-desktop-list';

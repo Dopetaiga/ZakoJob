@@ -33,36 +33,66 @@ function createJobLink(url: string, className: string): HTMLAnchorElement {
   return link;
 }
 
+export function getJobIdentityLabel(job: JobCardData): string {
+  return [job.company.trim(), job.position.trim()].filter(Boolean).join(' · ') ||
+    getJobDisplayName(job);
+}
+
 export function createJobIdentity(
   job: JobCardData,
   device: 'desktop' | 'mobile',
   callbacks?: JobBoardCallbacks,
 ): HTMLElement {
   const mobile = device === 'mobile';
-  const displayName = getJobDisplayName(job);
+  const displayName = getJobIdentityLabel(job);
   const linkOnly = isLinkOnlyJob(job);
   const safeUrl = sanitizeHttpUrl(job.url);
   const identity = document.createElement('div');
   identity.className = mobile ? 'zj-mobile-header' : 'zj-desktop-identity';
   const heading = document.createElement('div');
   heading.className = mobile ? 'zj-mobile-heading' : 'zj-desktop-heading';
-  const line = document.createElement('div');
-  line.className = 'zj-company-line';
+  const title = document.createElement('h2');
+  title.className = 'zj-job-title';
+  const actions = document.createElement('div');
+  actions.className = 'zj-identity-actions';
+
+  const inspect = callbacks?.onInspectDetails ? document.createElement('button') : null;
+  if (inspect) {
+    inspect.type = 'button';
+    inspect.dataset.action = 'inspect-details';
+    inspect.setAttribute('aria-label', `岗位详情 · ${displayName}`);
+    inspect.setAttribute('aria-haspopup', 'dialog');
+    inspect.addEventListener('click', () => callbacks?.onInspectDetails?.(job));
+  }
 
   if (linkOnly && job.url) {
     if (safeUrl) {
-      line.append(createJobLink(safeUrl, 'zj-link-primary'));
+      title.append(createJobLink(safeUrl, 'zj-link-primary'));
     } else {
       const text = document.createElement('span');
       text.className = 'zj-link-primary';
       text.textContent = formatUrlDisplay(job.url);
-      line.append(text);
+      title.append(text);
+    }
+    if (inspect) {
+      inspect.className = 'zj-title-edit-btn';
+      inspect.textContent = '详情';
+      actions.append(inspect);
     }
   } else {
-    const company = document.createElement('h2');
+    const label = inspect ?? document.createElement('span');
+    label.className = 'zj-job-label';
+    const company = document.createElement('span');
     company.className = mobile ? 'zj-mobile-company' : 'zj-company-name';
-    company.textContent = job.company.trim() || '公司待补充';
-    line.append(company);
+    company.textContent = getJobDisplayName(job);
+    label.append(company);
+    if (job.company.trim() && job.position.trim()) {
+      const role = document.createElement('span');
+      role.className = mobile ? 'zj-mobile-role' : 'zj-role-desktop';
+      role.textContent = job.position.trim();
+      label.append(role);
+    }
+    title.append(label);
   }
 
   const star = document.createElement('button');
@@ -74,13 +104,12 @@ export function createJobIdentity(
   star.setAttribute('aria-label', `${job.starred ? '取消星标' : '星标'}${displayName}`);
   star.append(createIcon('star'));
   star.addEventListener('click', () => callbacks?.onToggleStar?.(job, !job.starred));
-  if (!mobile) line.append(star);
 
   if (job.result) {
     const badge = document.createElement('span');
     badge.className = `zj-result-badge${job.result === 'declined' ? ' is-declined' : ''}`;
     badge.textContent = getResultLabel(job.result);
-    line.append(badge);
+    actions.append(badge);
   }
   if (callbacks?.onRequestEditDetails && (!job.company.trim() || !job.position.trim())) {
     const edit = document.createElement('button');
@@ -90,28 +119,11 @@ export function createJobIdentity(
     edit.setAttribute('aria-label', `补资料 · ${displayName}`);
     edit.textContent = '补资料';
     edit.addEventListener('click', () => callbacks.onRequestEditDetails?.(job));
-    line.append(edit);
+    actions.append(edit);
   }
-  heading.append(line);
-
-  if (!linkOnly) {
-    const role = document.createElement('p');
-    role.className = mobile ? 'zj-mobile-role' : 'zj-role-desktop';
-    role.textContent = job.position.trim() || '职位待补充';
-    heading.append(role);
-  }
-  if (callbacks?.onInspectDetails) {
-    const inspect = document.createElement('button');
-    inspect.type = 'button';
-    inspect.className = 'zj-title-edit-btn';
-    inspect.dataset.action = 'inspect-details';
-    inspect.textContent = '详情';
-    inspect.setAttribute('aria-label', `岗位详情 · ${displayName}`);
-    inspect.addEventListener('click', () => callbacks.onInspectDetails?.(job));
-    line.append(inspect);
-  }
-  identity.append(createCompanyMark(job.company), heading);
-  if (mobile) identity.append(star);
+  heading.append(title);
+  if (actions.children.length) heading.append(actions);
+  identity.append(createCompanyMark(job.company), heading, star);
   return identity;
 }
 
