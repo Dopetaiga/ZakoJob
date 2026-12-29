@@ -124,6 +124,7 @@ describe('1.3 setup.html、文档入口与 Vite 双构建契约', () => {
     assert.ok(staticIndexHtml.includes('扎口Job'));
     assert.ok(staticSetupHtml.includes('扎口Job'));
     assert.ok(staticSetupHtml.includes('安装与部署引导'));
+    assert.ok(staticSetupHtml.includes('连接 AI 助手'));
 
     const assetRefs = [...staticSetupHtml.matchAll(/(?:href|src)="\.\/(assets\/[^"]+)"/g)].map(
       (match) => match[1]!,
@@ -204,7 +205,7 @@ describe('1.3 setup.html、文档入口与 Vite 双构建契约', () => {
         // 2. 独立 setup.html 完整渲染
         const setupUrl = new URL('setup.html', baseUrl).toString();
         await page.goto(setupUrl, { waitUntil: 'networkidle' });
-        await page.getByRole('heading', { name: /一句话安装 ZakoJob/ }).waitFor();
+        await page.getByRole('heading', { name: '安装、更新或连接 ZakoJob' }).waitFor();
 
         const fontLoaded = await page.evaluate(async () => {
           await document.fonts.ready;
@@ -219,6 +220,11 @@ describe('1.3 setup.html、文档入口与 Vite 双构建契约', () => {
 
         const bodyText = (await page.locator('body').textContent()) ?? '';
         assert.ok(bodyText.includes('复制安装指令'));
+        assert.match(bodyText, /仅发链接.*意图不明.*合并成一问/);
+        assert.match(bodyText, /\/tree\/v03\/agent-sync-preview.*不能退回 main/);
+        assert.match(bodyText, /邀请资料.*邮件原文.*不随岗位迁移/);
+        assert.doesNotMatch(bodyText, /设置 → 连接 AI 助手/);
+        assert.equal(await page.locator('[data-prompt-id="connect"]').getAttribute('data-instance-mode'), 'indexeddb');
         assert.ok(bodyText.includes('复制更新指令'));
         assert.ok(bodyText.includes('最多问 2 个通俗问题'));
         assert.ok(bodyText.includes('IndexedDB'));
@@ -267,6 +273,7 @@ describe('1.3 setup.html、文档入口与 Vite 双构建契约', () => {
 
     for (const content of [agentsMd, readmeMd, playbookMd]) {
       assert.ok(content.includes('setup.html'));
+      assert.ok(content.includes('设置 → 关于与安装引导'));
       assert.ok(content.includes('localhost:5173'));
     }
 

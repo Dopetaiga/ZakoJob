@@ -415,6 +415,9 @@ body:has(.zj-setup-shell) {
 }
 
 .zj-setup-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--zj-touch-target);
   color: var(--zj-accent);
   font-weight: var(--zj-font-medium);
   text-decoration: none;

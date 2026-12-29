@@ -2,9 +2,13 @@ import {
   CAPABILITY_LEVEL_SPECS,
   FOUR_CAPABILITY_DIMENSIONS,
   buildUniversalAgentConnectPrompt,
+  detectBrowserTimeZone,
   evaluateAgentCapabilityReport,
+  resolveSetupMode,
   type AgentCapabilityInput,
+  type InstanceRuntimeMode,
 } from './agent-capability.ts';
+import { REPO_URL } from './repository.ts';
 
 const CAPABILITY_EXAMPLE_CASES: ReadonlyArray<{
   id: string;
@@ -120,7 +124,7 @@ export interface CopyablePrompt {
   mono?: boolean;
 }
 
-export const SETUP_PROMPTS: Record<CopyablePrompt['id'], CopyablePrompt> = {
+const SETUP_PROMPTS: Record<Exclude<CopyablePrompt['id'], 'connect'>, CopyablePrompt> = {
   install: {
     id: 'install',
     title: '首次安装 / 部署',
@@ -128,7 +132,7 @@ export const SETUP_PROMPTS: Record<CopyablePrompt['id'], CopyablePrompt> = {
     badgeTone: 'accent',
     description:
       '把下面的一句话发给任意 AI Agent。需求明确时直接执行，否则最多用 2 个通俗问题确认运行方式。',
-    text: '请帮我安装或部署 ZakoJob（https://github.com/Dopetaiga/ZakoJob）。先阅读仓库里的 AGENTS.md 和 docs/agent-setup.md，按本机、静态站点或私有 D1 能力自查后，最多问我 2 个通俗问题确认运行方式，再帮我启动或部署，并告诉我访问地址、数据保存位置和后续更新方法。',
+    text: `请帮我安装或部署 ZakoJob（${REPO_URL}）。如我提供了分支或提交，请完整保留并从该版本读取 AGENTS.md 和 docs/agent-setup.md。自查本机、静态站点或私有 D1 能力，最多问 2 个通俗问题确认运行方式，再按授权启动或部署，告诉我访问地址、数据保存位置和后续更新方法。`,
     buttonLabel: '复制安装指令',
   },
   update: {
@@ -138,27 +142,17 @@ export const SETUP_PROMPTS: Record<CopyablePrompt['id'], CopyablePrompt> = {
     badgeTone: 'green',
     description:
       '版本升级时发送下面这句。本机与静态版仅在同一浏览器配置、同源（协议、主机、端口一致）且未清理站点数据时可继续读取原本地记录，重要数据建议先导出 JSON 备份；私有 D1 版需复用原站点实例。',
-    text: '请帮我把 ZakoJob 更新到最新版本。先阅读仓库里的 AGENTS.md 和 docs/agent-setup.md，按当前运行方式升级：本机运行固定 http://localhost:5173；静态站点覆盖同一协议、主机与端口的构建产物（npm run build）；私有 D1 站点复用原站点实例并先执行 npm run sites:sync -- --dry-run --json 检查是否需要导出备份再发布。',
+    text: '请按我指定的分支或提交更新 ZakoJob。先从同版本读取 AGENTS.md 和 docs/agent-setup.md。沿用原实例，本机固定 http://localhost:5173，静态版同源更新 npm run build 产物，私有 D1 站点先执行 npm run sites:sync -- --dry-run --json 检查备份和迁移要求。仅按授权发布，保留原数据和已验证的连接。',
     buttonLabel: '复制更新指令',
-  },
-  connect: {
-    id: 'connect',
-    title: '连接 AI 助手（单实例自查）',
-    badge: '不含凭据',
-    badgeTone: 'accent',
-    description:
-      '每个主 AI 助手在自身环境对应一个独立实例，网页仍可随时手动管理。发送后由助手按实测回报 L1–L5、当前策略与限制（也可在看板「设置 → 连接 AI 助手」复制）。',
-    text: buildUniversalAgentConnectPrompt({ mode: 'unknown' }),
-    buttonLabel: '复制连接指令',
   },
   'local-commands': {
     id: 'local-commands',
     title: '本机终端启动命令（Node.js 22.12+）',
     badge: '默认主线',
     description:
-      '固定运行在 http://localhost:5173（npm run dev 与 npm run preview 共用，占用即报错不自动换端口）。',
+      '以下命令用于默认分支。指定分支时在 clone 后加 --branch 和完整分支名。固定使用 http://localhost:5173，dev 与 preview 占用同一端口。',
     text: [
-      'git clone https://github.com/Dopetaiga/ZakoJob.git',
+      `git clone ${REPO_URL}.git`,
       'cd ZakoJob',
       'npm ci',
       'npm run dev',
@@ -168,18 +162,46 @@ export const SETUP_PROMPTS: Record<CopyablePrompt['id'], CopyablePrompt> = {
   },
 };
 
+const SETUP_ENVIRONMENTS = {
+  indexeddb: {
+    badge: '静态版 · 人工预填',
+    description: '岗位和手填邀请保存在当前浏览器的 IndexedDB。助手可生成预填链接，由你在同一浏览器核对并保存。无需接口或密钥。改期请编辑原面试，邀请资料和原文请在网页手动补充。',
+  },
+  sites: {
+    badge: '私有站点 · D1',
+    description: '用站主账号登录原站点。按实测选择原生 MCP、通用 MCP、受限 HTTP 接口或人工预填。仅在专属身份和提交环境可核实时，站主可在「设置 → 隐私」分别允许保存邀请资料、邮件原文。两项默认关闭。',
+  },
+  unknown: {
+    badge: '待识别环境',
+    description: '请先核对安装记录与构建方式。静态版使用当前浏览器，私有站点使用本站 D1。未知平台也可用手动提供的通知生成预填，确认实例前只提供建议，不直写。',
+  },
+} satisfies Record<InstanceRuntimeMode, { badge: string; description: string }>;
+
+function createConnectionCard(mode: InstanceRuntimeMode): HTMLElement {
+  const card = createCopyCard({
+    id: 'connect',
+    title: '连接 AI 助手',
+    ...SETUP_ENVIRONMENTS[mode],
+    badgeTone: 'accent',
+    text: buildUniversalAgentConnectPrompt({
+      mode,
+      boardUrl: mode === 'indexeddb' ? new URL('./', window.location.href).href : null,
+      deviceTimeZone: detectBrowserTimeZone(),
+    }),
+    buttonLabel: '复制连接指令',
+  });
+  card.dataset.instanceMode = mode;
+  return card;
+}
+
 export async function copyPromptText(text: string): Promise<boolean> {
-  if (
-    typeof navigator !== 'undefined' &&
-    navigator.clipboard &&
-    typeof navigator.clipboard.writeText === 'function'
-  ) {
-    try {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Fallback below for non-secure or restricted contexts.
     }
+  } catch {
+    // A restricted context may reject even reading navigator.clipboard.
   }
 
   if (typeof document === 'undefined' || !document.body) {
@@ -213,14 +235,15 @@ export async function copyPromptText(text: string): Promise<boolean> {
   return copied;
 }
 
-function selectElementText(element: HTMLElement): void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const selection = window.getSelection?.();
-  if (!selection || typeof document.createRange !== 'function') return;
-  const range = document.createRange();
-  range.selectNodeContents(element);
-  selection.removeAllRanges();
-  selection.addRange(range);
+function selectElementText(element: HTMLElement): boolean {
+  try {
+    const selection = window.getSelection();
+    if (!selection) return false;
+    selection.selectAllChildren(element);
+    return selection.toString() === element.textContent;
+  } catch {
+    return false;
+  }
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -275,9 +298,10 @@ function createCopyCard(item: CopyablePrompt): HTMLElement {
       btn.focus?.({ preventScroll: true });
     } else {
       btn.focus?.({ preventScroll: true });
-      selectElementText(code);
       status.className = 'zj-setup-copy-status is-warn';
-      status.textContent = '当前环境未开放剪贴板，已帮你选中上方内容，请按 Ctrl+C 复制';
+      status.textContent = selectElementText(code)
+        ? '无法访问剪贴板，已帮你选中上方内容，请按 Ctrl+C 或 ⌘C 复制。'
+        : '无法访问剪贴板，请手动选中上方内容复制。';
     }
   });
 
@@ -286,7 +310,8 @@ function createCopyCard(item: CopyablePrompt): HTMLElement {
   return card;
 }
 
-export function mountSetupPage(container: HTMLElement): void {
+export function mountSetupPage(container: HTMLElement, buildMode?: string): void {
+  const mode = resolveSetupMode(buildMode);
   const shell = el('div', 'zj-setup-shell');
 
   // Topbar
@@ -315,12 +340,12 @@ export function mountSetupPage(container: HTMLElement): void {
   // Hero: 已部署直达看板 + 一句话安装说明
   const hero = el('section', 'zj-setup-hero');
   hero.setAttribute('aria-label', '快速入口');
-  const kicker = el('span', 'zj-setup-kicker', '独立引导页 · 已部署首页直达看板');
-  const h1 = el('h1', undefined, '一句话安装 ZakoJob，最多两问完成分流');
+  const kicker = el('span', 'zj-setup-kicker', SETUP_ENVIRONMENTS[mode].badge);
+  const h1 = el('h1', undefined, '安装、更新或连接 ZakoJob');
   const lead = el(
     'p',
     'zj-setup-lead',
-    '扎口Job 默认把岗位数据保存在当前浏览器的 IndexedDB 中，零配置、无需注册。如果你已经部署好或正在本地运行，点「进入看板」即可直达岗位工作台；首次安装、更新或连接 AI 助手，复制下方指令发送即可。',
+    '已有看板可直接打开。接入助手时沿用当前实例，无需重新安装。仅发仓库链接时，助手会先确认你的意图，不会发布、开通邮箱、写入看板或启动自动任务。',
   );
   const heroActions = el('div', 'zj-setup-hero-actions');
   const openBoardHero = el('a', 'zj-setup-btn zj-setup-btn-primary', '打开看板');
@@ -328,7 +353,11 @@ export function mountSetupPage(container: HTMLElement): void {
   openBoardHero.dataset.action = 'open-board-hero';
   const openDemoHero = el('a', 'zj-setup-btn zj-setup-btn-ghost', '先看日程示例');
   openDemoHero.href = './schedule-demo.html?scene=dense-month';
-  heroActions.append(openBoardHero, openDemoHero);
+  const projectLink = el('a', 'zj-setup-btn zj-setup-btn-ghost', '项目仓库');
+  projectLink.href = REPO_URL;
+  projectLink.rel = 'noopener noreferrer';
+  projectLink.target = '_blank';
+  heroActions.append(openBoardHero, openDemoHero, projectLink);
   hero.append(kicker, h1, lead, heroActions);
 
   // Section 1: 复制指令
@@ -340,7 +369,7 @@ export function mountSetupPage(container: HTMLElement): void {
     el(
       'p',
       undefined,
-      '同一份仓库规范（AGENTS.md 与 docs/agent-setup.md）适配任意具备终端、部署或工具能力的 AI Agent，不绑定厂商，也不含凭据或站主信息。',
+      '选一条指令发给助手。使用分支时附上完整链接，例如 /tree/v03/agent-sync-preview，按该分支或提交读取 AGENTS.md 和 docs/agent-setup.md，不能退回 main。',
     ),
   );
   const promptGrid = el('div', 'zj-setup-grid');
@@ -348,7 +377,7 @@ export function mountSetupPage(container: HTMLElement): void {
     createCopyCard(SETUP_PROMPTS.install),
     createCopyCard(SETUP_PROMPTS.update),
   );
-  const connectCard = createCopyCard(SETUP_PROMPTS.connect);
+  const connectCard = createConnectionCard(mode);
 
   const browseOnlyNotice = el('div', 'zj-setup-notice');
   browseOnlyNotice.append(
@@ -359,7 +388,7 @@ export function mountSetupPage(container: HTMLElement): void {
       'Agent 会先自查执行与站点发布能力；在仅浏览环境下，它会如实说明缺少本地终端或站点部署工具，不会假装启动。请改用具备终端或站点发布能力的 Agent，或直接在电脑终端运行下方本机命令。',
     ),
   );
-  promptSec.append(promptHead, promptGrid, connectCard, browseOnlyNotice);
+  promptSec.append(promptHead, connectCard, promptGrid, browseOnlyNotice);
 
   // Section 2: 安装步骤与最多两问分流
   const stepsSec = el('section', 'zj-setup-section');
@@ -370,7 +399,7 @@ export function mountSetupPage(container: HTMLElement): void {
     el(
       'p',
       undefined,
-      '如果你在第一句话里已经说明运行方式，Agent 会直接跳过确认；否则最多问 2 个通俗问题：① 本机打开还是在线网址？② 仅当前设备本地保存，还是需要登录同一账号同步（仅支持 D1 的平台可选）？',
+      '需求明确时直接按授权继续。仅发链接且意图不明时，助手会先确认你想了解项目、安装更新还是接入已有看板。需要安装时，再把可用选项合并成一问，最多问 2 个通俗问题。',
     ),
   );
 
@@ -451,7 +480,7 @@ export function mountSetupPage(container: HTMLElement): void {
     el(
       'p',
       undefined,
-      '单个主 AI 助手在自身环境对应一个实例，网页手动管理始终可用。能力由以下四项维度组合，按实测分别说明「最高已验证等级（L1–L5）」「当前启用策略」与「实际限制」。',
+      '每位主助手只连所在平台的一个实例。未知平台也按下列四项自查，选一条可用路径。请助手分别报告最高已验证等级、当前策略和运行限制。构建类型无法证明已接入或已授权。',
     ),
   );
 
@@ -524,7 +553,7 @@ export function mountSetupPage(container: HTMLElement): void {
     el(
       'p',
       undefined,
-      '请记住下面两条规则：同一浏览器配置、同源（协议、主机、端口一致）且未清理站点数据时，刷新或同址升级可继续读回本地记录；换配置、清理数据或改变协议/主机/端口都会进入全新的隔离存储，重要数据建议先导出 JSON 备份。私有 D1 版则通过复用原站点实例保留云端数据。',
+      '升级前请先导出岗位 JSON。邀请资料、会议入口、邮件原文、授权和去重记录不随岗位迁移，请保留原数据。静态版原地升级 IndexedDB 到 v2，遇到阻塞请关闭旧标签再重试，切勿删库或强制降级。',
     ),
   );
 
@@ -581,9 +610,9 @@ export function mountSetupPage(container: HTMLElement): void {
   const checks = [
     '访问站点根地址（例如 http://localhost:5173/）直接打开「岗位」工作台，空板显示「还没有记录岗位」与「添加岗位」按钮。',
     '添加一条虚构岗位（例如「青禾科技 · 后端开发实习生」）后刷新页面，确认该岗位仍留在看板中。',
-    '同址重启预览或覆盖发布更新后再次访问同一地址，确认原虚构岗位可读回；在另一个独立浏览器或配置档打开同一地址，确认互不串数据。',
+    '同址更新后确认虚构岗位可读回。换浏览器验证静态数据隔离，私有版用同一站主账号验证跨端读回。',
     '打开右上角「设置 → 备份与恢复」，确认可以导出 JSON 备份（空板可导入，非空板会拒绝覆盖已有岗位）。',
-    '打开右上角「设置 → 连接 AI 助手」，确认仅展示适配当前实例的引导与不含凭据的通用指令。',
+    '打开「设置 → 关于与安装引导」回到本页。核对构建类型与连接指令，未实测的能力标为待验证。',
   ];
   for (const text of checks) {
     verifyList.append(el('li', undefined, text));
