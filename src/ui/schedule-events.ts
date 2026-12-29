@@ -8,7 +8,7 @@
  * 期限类节点即使已过期也保留，由 active 与状态说明其有效性。
  */
 
-import { listJobSchedule, type Deadline, type FlowNode, type JobScheduleFilter } from '../domain/index.ts';
+import { listJobSchedule, type Deadline, type FlowNode, type JobScheduleEntry, type JobScheduleFilter } from '../domain/index.ts';
 import type { JobCardData, JobStep, StepTimeValue } from './types.ts';
 
 export interface ScheduleEvent {
@@ -16,6 +16,7 @@ export interface ScheduleEvent {
   jobId: string;
   /** 来源节点 ID，改期后原条目随之移动，撤回后消失。 */
   stepId: string;
+  kind: JobScheduleEntry['kind'];
   company: string;
   position: string;
   /** 节点业务名称：面试为实际轮次（如「二面」），另有「笔试 / 测评」「书面 Offer」。 */
@@ -27,7 +28,7 @@ export interface ScheduleEvent {
   timeZone?: string;
   /** 是否计入有效安排：沿用近期安排规则，已结束申请与已完成节点为 false。 */
   active: boolean;
-  /** 节点状态的明确说明：待面试／已面／待完成／已完成／答复期限。 */
+  /** 节点状态的明确说明：待面试／已面／已通过／待完成／已完成／答复期限。 */
   status: string;
 }
 
@@ -46,6 +47,8 @@ export function cardStepToFlowNode(step: JobStep): FlowNode {
       return {
         id: step.id, kind: 'interview', round: step.roundLabel,
         status: step.status === 'completed' ? 'done' : 'pending',
+        ...(step.passedBy && { passedBy: step.passedBy }),
+        ...(step.sameRound && { sameRound: true }),
         scheduledAt: readDeadline(step.scheduledAt),
       };
     case 'assessment':
@@ -72,8 +75,8 @@ export function listScheduleEvents(
         status: job.result === 'rejected' ? 'closedByEmployer' : 'declinedByUser',
       },
     }], filter);
-    return entries.map(({ jobId, nodeId, label, when, active, status }) => ({
-      jobId, stepId: nodeId, company: job.company, position: job.position,
+    return entries.map(({ jobId, nodeId, kind, label, when, active, status }) => ({
+      jobId, stepId: nodeId, kind, company: job.company, position: job.position,
       label, date: when.date, active, status,
       ...(when.precision === 'datetime' ? { time: when.time } : {}),
       ...(when.precision === 'datetime' && when.timeZone ? { timeZone: when.timeZone } : {}),

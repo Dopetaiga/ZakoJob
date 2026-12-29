@@ -451,7 +451,7 @@ export function createJobBoardApp(
       return result.ok;
     }
 
-    const updatePayload = addStepInputToUpdatePayload(payload.step);
+    const updatePayload = addStepInputToUpdatePayload(payload.step, payload.preservePass);
     if (!updatePayload) {
       stepFormDialog.showError('该环节类型不支持编辑。');
       return false;
@@ -897,15 +897,10 @@ export function createJobBoardApp(
 
     const head = document.createElement('div');
     head.className = 'zj-section-heading';
-    const titleGroup = document.createElement('div');
-    titleGroup.className = 'zj-section-title-group';
     const h1 = document.createElement('h1');
-    h1.className = 'zj-section-main-title';
+    h1.className = jobs.length ? 'zj-sr-only' : 'zj-section-main-title';
     h1.textContent = '岗位进展';
-    const count = document.createElement('span');
-    count.className = 'zj-section-count';
-    count.textContent = `${jobs.length} 份申请`;
-    titleGroup.append(h1, count);
+    head.append(h1);
 
     const sectionAddBtn = document.createElement('button');
     sectionAddBtn.type = 'button';
@@ -917,13 +912,10 @@ export function createJobBoardApp(
     );
     boardAddJobBtn = sectionAddBtn;
 
-    head.append(titleGroup, sectionAddBtn);
-
-    jobsSection.append(head);
-
-    if (jobs.length > 0) {
-      const boardControls = document.createElement('div');
-      boardControls.className = 'zj-board-controls';
+    if (!jobs.length) {
+      head.append(sectionAddBtn);
+    } else {
+      head.classList.add('zj-board-controls');
 
       const categoryBar = document.createElement('div');
       categoryBar.className = 'zj-category-bar';
@@ -965,14 +957,18 @@ export function createJobBoardApp(
       groupToggleBtn.dataset.action = 'toggle-group-by-company';
       groupToggleBtn.dataset.focusKey = 'toggle-group-by-company';
       groupToggleBtn.setAttribute('aria-pressed', String(groupByCompany));
-      groupToggleBtn.textContent = '按公司分组';
+      groupToggleBtn.setAttribute('aria-label', '按公司分组');
+      groupToggleBtn.textContent = '分组';
       groupToggleBtn.addEventListener('click', () => {
         groupByCompany = !groupByCompany;
         writeGroupByCompanyPreference(groupPreferenceKey, groupByCompany);
         renderModules();
       });
 
-      boardControls.append(categoryBar, groupToggleBtn);
+      const actions = document.createElement('div');
+      actions.className = 'zj-board-actions';
+      actions.append(groupToggleBtn, sectionAddBtn);
+      head.append(categoryBar, actions);
       if (returnFilter) {
         const previous = returnFilter;
         const back = document.createElement('button');
@@ -987,10 +983,10 @@ export function createJobBoardApp(
           modulesContainer.querySelector<HTMLElement>(`[data-category="${previous}"]`)?.focus({ preventScroll: true });
           restoreBoardScrollY(navState);
         });
-        boardControls.append(back);
+        head.append(back);
       }
-      jobsSection.append(boardControls);
     }
+    jobsSection.append(head);
 
     const filteredJobs = filterJobsByCategory(jobs, activeCategoryFilter);
     const onToggleCompanyGroup = (companyKey: string): void => {

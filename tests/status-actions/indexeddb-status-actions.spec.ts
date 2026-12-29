@@ -180,7 +180,7 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
         await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^二面已面$/ }));
         assert.deepEqual(
           await stepTitles(card),
-          ['已投递', '一面 · 已面', '二面 · 已面'],
+          ['已投递', '一面 · 已通过', '二面 · 已面'],
           `窄屏${width} 回看后推进必须仍作用于最新二面`,
         );
 
@@ -253,7 +253,7 @@ describe('5.3 正式工作台状态推进（IndexedDB 腿）', () => {
       await stepTitle(cardB, '二面').waitFor({ timeout: 8_000 });
       assert.deepEqual(
         await stepTitles(cardB),
-        ['已投递', '一面 · 已面', '二面 · 待面试'],
+        ['已投递', '一面 · 已通过', '二面 · 待面试'],
         '冲突后重读应可见对端新增的二面，且撤回未自动执行（一面仍在）',
       );
       await bannerB.getByRole('button', { name: '关闭提示' }).click();

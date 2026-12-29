@@ -1,5 +1,4 @@
 // 边界样本（长公司名、长职位、6 轮节点）在手机与桌面宽度下的溢出与最新起点检查。
-// 不属于 1.1/1.2/3.1 验收主线，作为宽度回归的补充证据。
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { startDemoServer, type DemoServer } from './vite-demo-server';
 import { expectNoHorizontalOverflow } from './page-helpers';
@@ -45,13 +44,12 @@ test('清单在宽桌面对齐最新进展，收窄后底栏不遮住末行操�
     await page.setViewportSize({ width, height: 920 });
     await expect(page.locator('.zj-workspace-calendar')).toHaveCount(width >= 1200 ? 1 : 0);
     await expectSeparatedJobs(page.locator('.zj-desktop-card'), true);
-    const column = page.locator('.zj-list-columns').getByText('最新进展');
-    const left = (await column.boundingBox())!.x;
+    await expect(page.locator('.zj-list-columns')).toHaveCount(0);
     const positions = await page.locator('.zj-desktop-card .zj-step[data-current]').evaluateAll(
       steps => steps.map(step => step.getBoundingClientRect().left),
     );
     expect(positions.length).toBeGreaterThan(2);
-    for (const x of positions) expect(Math.abs(x - left)).toBeLessThan(1);
+    expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(1);
     await expectNoHorizontalOverflow(page);
   }
 
@@ -312,6 +310,77 @@ test('窄桌面容器（<= 680px）折行后单节点与空态左对齐', async 
   expect(emptyBox!.x + emptyBox!.width).toBeLessThan(identityBox!.x + 200);
 });
 
+for (const width of [320, 1024]) {
+  test(`岗位资料共用一个详情焦点，空板与空分类各保留唯一添加入口 @ ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 840 });
+    await page.goto(new URL('schedule-demo.html?scene=empty', server.baseUrl).href);
+    const jobs = page.locator('.zj-jobs-section');
+    const add = page.getByRole('button', { name: '添加岗位' });
+    await expect(add).toHaveCount(1);
+    await expect(jobs.locator('.zj-section-heading h1.zj-section-main-title')).toBeVisible();
+    await expect(jobs.locator('.zj-board-controls, .zj-section-count')).toHaveCount(0);
+
+    const dialog = page.getByRole('dialog', { name: '岗位详情' });
+    const profiles = [
+      ['青禾科技', '后端开发'], ['春山软件', ''], ['', '平台研发'], ['', ''],
+    ];
+    for (const [index, [company, position]] of profiles.entries()) {
+      const url = `https://jobs.example.com/p/${index}`;
+      await add.click();
+      const form = page.locator('dialog[open] form');
+      await form.locator('[name="url"]').fill(url);
+      await form.locator('[name="company"]').fill(company);
+      await form.locator('[name="position"]').fill(position);
+      await form.locator('button[type="submit"]').click();
+      await expect(form).toHaveCount(0);
+      await expect(add).toBeFocused();
+      const name = [company, position].filter(Boolean).join(' · ') || `jobs.example.com/p/${index}`;
+      const card = jobs.getByRole('article', { name: company || position || name, exact: true });
+      const details = card.getByRole('button', { name: `岗位详情 · ${name}`, exact: true });
+      await expect(card.locator('[data-action="inspect-details"]')).toHaveCount(1);
+      await expect(card.locator('[data-action="edit-details"]')).toHaveCount(company && position ? 0 : 1);
+      await expect(card.locator('button button, button a, a button')).toHaveCount(0);
+      if (company || position) {
+        await expect(card.locator('a')).toHaveCount(0);
+        for (const value of [company, position].filter(Boolean)) {
+          await details.getByText(value, { exact: true }).click();
+          await expect(dialog).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(details).toBeFocused();
+        }
+      } else {
+        await expect(card.getByRole('link')).toHaveAttribute('href', url);
+        await expect(details).toHaveText('详情');
+      }
+      if (width === 320) {
+        const sizes = await card.locator('.zj-mobile-header :is(button,a)').evaluateAll(items =>
+          items.map(el => Math.min(el.clientWidth, el.clientHeight)),
+        );
+        expect(Math.min(...sizes)).toBeGreaterThanOrEqual(44);
+      }
+      await details.press('Enter');
+      await expect(dialog.getByRole('link')).toHaveAttribute('href', url);
+      await page.keyboard.press('Escape');
+      await expect(details).toBeFocused();
+    }
+    const controls = jobs.locator('.zj-board-controls');
+    await expect(controls.getByRole('heading', { name: '岗位进展' })).toHaveClass('zj-sr-only');
+    await expect(jobs.locator('.zj-section-count')).toHaveCount(0);
+    await controls.locator('[data-category="offer"]').click();
+    await expect(jobs.locator('.zj-category-empty')).toBeVisible();
+    await expect(controls.locator('.zj-category-count')).toHaveCount(6);
+    await expect(controls.locator('[data-category="all"] .zj-category-count')).toHaveText('4');
+    await expect(controls.getByRole('button', { name: '按公司分组' })).toHaveText('分组');
+    await expect(controls.locator('[data-action="add-job"]')).toHaveCount(1);
+    await expect(add).toHaveCount(1);
+    await expectNoHorizontalOverflow(page);
+    await jobs.getByRole('button', { name: '查看全部' }).click();
+    await expect(jobs.getByRole('article')).toHaveCount(4);
+    await page.locator('[data-page="schedule"]').click();
+    await expect(add).toHaveCount(0);
+  });
+}
+
 for (const width of [390, 320]) {
   test(`手机短职位有无 JD 均保留详情且触控达标 @ ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -357,14 +426,15 @@ for (const width of [390, 320]) {
     const plainCard = page.locator('[data-job-id="mobile-plain"]');
     const richCard = page.locator('[data-job-id="mobile-jd-link"]');
 
-    const plainCompany = await plainCard.locator('.zj-company-line').boundingBox();
+    const plainCompany = await plainCard.locator('.zj-mobile-company').boundingBox();
     const plainRole = await plainCard.locator('.zj-mobile-role').boundingBox();
-    const richCompany = await richCard.locator('.zj-company-line').boundingBox();
+    const richCompany = await richCard.locator('.zj-mobile-company').boundingBox();
     const richRole = await richCard.locator('.zj-mobile-role').boundingBox();
     expect(plainCompany && plainRole && richCompany && richRole).toBeTruthy();
 
     const plainGap = plainRole!.y - (plainCompany!.y + plainCompany!.height);
     const richGap = richRole!.y - (richCompany!.y + richCompany!.height);
+    expect(plainGap).toBeCloseTo(2, 0);
     expect(Math.abs(richGap - plainGap)).toBeLessThanOrEqual(1);
 
     for (const card of [plainCard, richCard]) {
@@ -591,10 +661,12 @@ test('按公司分组：默认关闭与持久化、多岗位折叠与展开末�
     'true',
   );
 
-  // 展开后青禾科技子卡片的末节点仍与 4 列表头「最新进展」左边缘对齐
-  const column = page.locator('.zj-list-columns').getByText('最新进展');
-  const colLeft = (await column.boundingBox())!.x;
-  const currentSteps = await page.locator('.zj-desktop-card .zj-step[data-current]').evaluateAll((els) =>
+  // 直接用未分组岗位的末节点作基准，组内的空进展也从同一位置开始。
+  const flatStep = page.locator('.zj-desktop-list > .zj-desktop-card .zj-step[data-current]').first();
+  const colLeft = (await flatStep.boundingBox())!.x;
+  await expect(qingheGroup.locator('.zj-step[data-current]')).toHaveCount(1);
+  await expect(qingheGroup.locator('.zj-collection-empty')).toHaveCount(1);
+  const currentSteps = await page.locator('.zj-desktop-card :is(.zj-step[data-current], .zj-collection-empty)').evaluateAll((els) =>
     els.map((el) => el.getBoundingClientRect().left),
   );
   expect(currentSteps.length).toBeGreaterThan(3);

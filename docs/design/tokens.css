@@ -65,6 +65,9 @@
   --zj-radius-sheet-top: 14px;
   --zj-radius-badge: 4px;
   --zj-row-gap: 12px;
+  --zj-job-label-gap-desktop: 5px;
+  --zj-job-label-gap-mobile: 2px;
+  --zj-list-control-gap: 8px;
   --zj-row-radius: 5px;
   --zj-row-padding-desktop: 22px clamp(12px, 2cqi, 22px);
   --zj-row-padding-mobile: 17px 0 7px;

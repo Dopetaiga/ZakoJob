@@ -24,6 +24,7 @@ import {
 } from '../src/data/contract.ts';
 import { validatePreferences, validatePreferencesPatch } from '../src/data/preferences.ts';
 import type { Job } from '../src/domain/index.ts';
+import { agentWriteGuard, commitWrites, type AgentWriteOptions } from './invitation-store.ts';
 
 /** 测试专用故障注入：生产入口从不构造本对象。 */
 export interface BoardFaults {
@@ -84,7 +85,10 @@ export async function saveAgentJob(
   job: Job,
   previous: Job | null,
   snapshot?: readonly Job[],
+  options?: AgentWriteOptions,
 ): Promise<boolean> {
+  if (options?.command && 'invitation' in options.command && options.command.invitation) return false;
+  const guard = agentWriteGuard(db, options);
   const values: unknown[] = [String(job.version), serializeJob(job), job.id];
   let sql: string;
   if (previous) {
@@ -102,8 +106,13 @@ export async function saveAgentJob(
       )`;
     values.push(snapshot.length, JSON.stringify(snapshot.map(({ id, version }) => [id, String(version)])));
   }
-  const result = await db.prepare(sql).bind(...values).run();
-  return result.meta.changes === 1;
+  const appended = job.flow.slice(previous?.flow.length ?? 0);
+  if (appended.length) {
+    sql += ' AND NOT EXISTS (SELECT 1 FROM withdrawn_nodes WHERE node_id IN (SELECT value FROM json_each(?)))';
+    values.push(JSON.stringify(appended.map(node => node.id)));
+  }
+  const save = db.prepare(`${sql} AND ${guard.condition}`).bind(...values, ...guard.values);
+  return commitWrites(db, [save, ...guard.writes]);
 }
 
 /**
