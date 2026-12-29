@@ -9,8 +9,8 @@ import { createAgendaSection } from '../components/agenda-section.ts';
 import { createDesktopJobBoard } from '../components/desktop-job-card.ts';
 import { createFeedbackBanner } from '../components/feedback-banner.ts';
 import { createInvitationDialog } from '../components/invitation-dialog.ts';
-import { createInvitationIndex, invitationFocusReturn } from './invitations.ts';
 import { createInvitationPrivacyPanel } from '../components/invitation-privacy.ts';
+import { createInvitationIndex, invitationFocusReturn } from './invitations.ts';
 import {
   createJobDetailDialog,
   createJobFormDialog,
