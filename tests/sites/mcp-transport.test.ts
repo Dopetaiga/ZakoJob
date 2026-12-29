@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import worker from '../../worker/index.ts';
 import { handleMcpRequest } from '../../worker/mcp.ts';
 
 const version = '2026-07-28';
@@ -20,6 +21,32 @@ function send(body: unknown, headers: Record<string, string> = {}, method = 'POS
     body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
   }), run);
 }
+
+test('生产入口在读取请求体和数据库前拒绝未授权及跨源调用，不回退到静态资源', async () => {
+  const owner = { 'oai-authenticated-user-id': 'owner' };
+  const bearer = { Authorization: 'Bearer test-token' };
+  const cross = { Origin: 'https://other.example' };
+  let reads = 0;
+  for (const [path, enabled, credentials, status] of [
+    ['/mcp', 'false', owner, 503],
+    ['/mcp', 'true', bearer, 401],
+    ['/mcp', 'true', { ...owner, ...cross }, 403],
+    ['/api/agent/mcp', 'true', owner, 401],
+    ['/api/agent/mcp', 'true', { ...bearer, ...cross }, 403],
+  ] as const) {
+    const request = new Request('https://board.example' + path, {
+      method: 'POST', headers: { ...credentials, 'Content-Type': 'application/json' }, body: JSON.stringify(call),
+    });
+    const response = await worker.fetch(request, {
+      OWNER_USER_ID: 'owner', AGENT_API_TOKEN: 'test-token', SITES_MCP_ENABLED: enabled,
+      get DB(): D1Database { reads++; throw new Error('不应读取 D1'); },
+      ASSETS: { fetch: async () => { throw new Error('不应访问静态资源'); } },
+    });
+    assert.equal(response.status, status);
+    assert.equal(request.bodyUsed, false);
+  }
+  assert.equal(reads, 0);
+});
 
 test('无状态发现和旧版握手均可列出七项工具，无须厂商名或会话标识', async () => {
   const discovery = await send({ ...rpc, method: 'server/discover', params: { _meta: meta } },
@@ -47,7 +74,7 @@ test('无状态发现和旧版握手均可列出七项工具，无须厂商名�
 
   const list = await send({ ...rpc, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-11-25' });
   const { tools } = (await list.json()).result;
-  assert.deepEqual(Object.keys(tools).map(key => tools[key].name),
+  assert.deepEqual(tools.map((tool: { name: string }) => tool.name),
     ['search_jobs', 'get_job', 'get_schedule', 'create_job', 'update_job', 'record_progress', 'reschedule_step']);
   for (const [index, tool] of tools.entries()) {
     assert.equal(tool.inputSchema.type, 'object');
