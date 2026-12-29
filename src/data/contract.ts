@@ -50,6 +50,11 @@ import type {
   OfferStepPatch,
   OutcomeStatus,
 } from '../domain/index.ts';
+import type {
+  InvitationCommand, InvitationDetail, InvitationInput, InvitationPolicy,
+  InvitationPolicyCommand, InvitationPolicyOutcome, InvitationState,
+} from '../domain/invitations.ts';
+export type * from '../domain/invitations.ts';
 
 /* ------------------------------------------------------------------ */
 /* 开始页布局偏好                                                       */
@@ -124,7 +129,7 @@ export type PreferencesOutcome =
 export type LogStepPayload =
   | { kind: 'applied' }
   | { kind: 'assessment'; deadline?: Deadline }
-  | { kind: 'interview'; round: string; scheduledAt?: Deadline }
+  | { kind: 'interview'; round: string; scheduledAt?: Deadline; sameRound?: boolean }
   | { kind: 'oc' }
   | { kind: 'offer'; replyDeadline?: Deadline };
 
@@ -164,6 +169,8 @@ export type JobCommand =
       /** 客户端生成的稳定节点 ID；同一命令重送沿用同一 ID。 */
       nodeId: FlowNodeId;
       step: LogStepPayload;
+      /** 仅面试。与节点和晋级依据一并提交，单独存放。 */
+      invitation?: InvitationInput;
     }
   | {
       kind: 'update-step';
@@ -171,6 +178,9 @@ export type JobCommand =
       expectedVersion: number;
       nodeId: FlowNodeId;
       payload: UpdateStepPayload;
+      invitation?: InvitationInput;
+      /** 改期默认停用旧入口，明确沿用才保留。 */
+      keepEntry?: boolean;
     }
   | {
       kind: 'remove-latest-step';
@@ -178,6 +188,8 @@ export type JobCommand =
       expectedVersion: number;
       /** 调用方看到的末节点 ID；提交时由领域规则核对仍是末节点。 */
       expectedLastNodeId: FlowNodeId;
+      /** 有邀请时，须确认会同时清理该场资料及全部原文。 */
+      confirmInvitationDeletion?: boolean;
     }
   | {
       kind: 'record-outcome';
@@ -286,6 +298,15 @@ export interface JobBoardStore {
 
   /** 提交一条岗位命令，按版本条件执行并返回三态结果。 */
   submitJobCommand(command: JobCommand): Promise<CommandOutcome>;
+
+  /** 邀请与岗位共用版本，但列表、详情和授权均单独读取。 */
+  listInvitationStates?(): Promise<ReadResult<readonly InvitationState[]>>;
+  getInvitation?(jobId: JobId, nodeId: FlowNodeId): Promise<ReadResult<InvitationDetail | null>>;
+  submitInvitation?(command: InvitationCommand): Promise<CommandOutcome>;
+
+  /** 仅支持专属助手绑定的私有站实现。 */
+  getInvitationPolicy?(): Promise<ReadResult<InvitationPolicy>>;
+  saveInvitationPolicy?(command: InvitationPolicyCommand): Promise<InvitationPolicyOutcome>;
 
   /** 读取完整偏好（共用与分端）。从未设置时返回缺省偏好而非失败。 */
   getPreferences(): Promise<ReadResult<BoardPreferences>>;
