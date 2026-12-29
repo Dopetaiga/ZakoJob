@@ -9,6 +9,7 @@
 
 import { newId, type IdFactory } from './ids.ts';
 import { validateDeadline } from './deadline.ts';
+import { inferNextInterviewRound } from './derive.ts';
 import type {
   ApplicationOutcome,
   AssessmentNode,
@@ -39,8 +40,8 @@ export interface LogAssessmentStepInput {
 }
 
 export interface LogInterviewStepInput {
-  /** 用户指定的轮次名称，如「一面」「二面」。 */
-  round: string;
+  /** 省略时根据现有流程推算，保存后不随其他节点变化。 */
+  round?: string;
   scheduledAt?: Deadline;
 }
 
@@ -248,10 +249,10 @@ export function logAssessmentStep(
 export function logInterviewStep(
   job: Job,
   expectedVersion: number,
-  input: LogInterviewStepInput,
+  input: LogInterviewStepInput = {},
   options?: JobActionOptions,
 ): JobActionResult {
-  const round = input.round.trim();
+  const round = input.round === undefined ? inferNextInterviewRound(job.flow) : input.round.trim();
   if (!round) {
     return fail({ reason: 'invalidInput', message: '面试轮次名称不能为空。' });
   }
