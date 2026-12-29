@@ -342,3 +342,38 @@ test('链接、JD、轮次和确认标记不能夹带邀请或凭据', async t =
   }
   assert.deepEqual(await store.listJobs(), { ok: true, value: [] });
 });
+
+test('逐条执行同步剧本的第二块隔离空板示例，核对晋级、加试和重复投递', async t => {
+  const { store, request, bind, update } = await start(t, 'inv-doc');
+  const credential = await bind();
+  await update(1, 'direct');
+  const guide = readFileSync(new URL('../../docs/agent-mail-sync.md', import.meta.url), 'utf8').replaceAll('\r', '');
+  const blocks = [...guide.matchAll(/```http\n([\s\S]*?)\n```/g)];
+  assert.equal(blocks.length, 2);
+  const responses = [];
+  for (const example of blocks[1][1].split('\n\n')) {
+    const [line, json] = example.split('\n');
+    const [method, path] = line.split(' ');
+    const response = await request(path, { ...bearer, 'X-ZakoJob-Connection': credential },
+      json ? JSON.parse(json) : undefined, method);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    verifyPrivacy(result, credential);
+    assert.doesNotMatch(JSON.stringify(result), /虚构邀请|sample-mail-1|hr@example/);
+    responses.push(result);
+  }
+  const [scope, initial, receipt, next, extra, replay, current] = responses;
+  assert.equal(scope.policyVersion, 2);
+  assert.deepEqual(initial.receipt, saved);
+  assert.deepEqual(receipt, { status: 'confirmed', ...saved });
+  assert.deepEqual(next.job.flow[0].passedBy, { nodeId: 'next', previousStatus: 'pending' });
+  assert.equal(next.job.flow[1].round, '二面');
+  assert.deepEqual(extra.job.flow.slice(0, 2), next.job.flow);
+  assert.equal(extra.job.flow[2].sameRound, true);
+  assert.equal(replay.status, 'alreadyRecorded');
+  assert.equal(current.job.version, 3);
+  assert.deepEqual(current.job, extra.job);
+  assert.deepEqual(current.job.flow.map((node: { status: string }) => node.status), ['done', 'pending', 'pending']);
+  const detail = await store.getInvitation!('sample', 'first');
+  assert.ok(detail.ok && detail.value?.messages.length === 1);
+});

@@ -42,12 +42,29 @@ HTTP 和 MCP 会拒绝缺少有效 IANA 时区、在当地不存在或对应两�
    messageKey = hex(SHA-256(UTF8(normalized Message-ID)))
    nodeId     = "mail-node-" + messageKey
    newJobId   = "mail-job-"  + messageKey
+   eventId    = "mail-event-" + messageKey
    ```
 
 3. 读取包含历史的岗位。先核对指定 ID，否则按具体招聘链接或公司与职位组合匹配。唯一跟进中申请才能直接沿用。不能只凭公司、招聘首页或别名猜测。读取失败、ID 失效、候选不唯一、证据冲突时，保留待登记事实并通知用户。只有已结束的申请时，让用户选择在网页新建、在网页恢复后重读，或忽略。不要自行恢复。
-4. 已有申请带上刚读到的 `expectedVersion`。登记真实新场次用 `record_progress`，未注明轮次时省略 `round`。新场次不改变上一场的状态。同名不同场次各用独立 ID。只有用户允许无匹配时新建，才传 `createIfMissing: true` 和稳定的 `newJobId`。无候选且具备招聘链接或公司与职位时，建档和首节点一起提交。只建档用 `create_job`，其 `jobId` 使用同一建档 ID。
+4. 已有申请带上刚读到的 `expectedVersion`。登记真实新场次用 `record_progress`，未注明轮次时省略 `round`。确认新场次后，系统把同岗上一面标为「已通过」，即使本次轮次由系统推算也生效。明确同轮加试才传 `step.sameRound: true`，另记一场并保留上一面状态。同名不同场次各用独立 ID。不要传 `passedBy` 或 `status`。无法区分加试、新场、重发或改期时先核对。问卷、测试、本人发件、追问和备选时间不登记。只有用户允许无匹配时新建，才传 `createIfMissing: true` 和稳定的 `newJobId`。无候选且具备招聘链接或公司与职位时，建档和首节点一起提交。只建档用 `create_job`，其 `jobId` 使用同一建档 ID。
 5. 明确改期时核对岗位、待办节点和通知指向的原安排。只用 `reschedule_step`，`nodeId` 沿用目标节点，`previous` 取邮件所指的原安排，原本待定才填 `null`。原值不符、目标不清楚、无法排除旧通知或手改时交用户处理。禁止把新读到的时间代入旧通知强行覆盖。只有日期就保留日期，禁止补零点。具体时刻须有可证实的 IANA 时区，时区不明暂停登记。
 6. 逐条检查响应并重读目标，对照岗位 ID、节点 ID、来源日期、时刻、时区和版本。按用户当地日期找日程时，`get_schedule` 仍按来源登记日期筛选，跨日要扩大查询范围再核对，或先不传日期范围。授权失败、写入失败、歧义或结果未知时，给用户可见的通知和核对办法，禁止静默重发或改 ID 重试。
+
+## 专属连接与保存范围
+
+普通登记不需要邀请权限。未绑定时原有受限接口可用，宿主仍要遵守用户策略。若要随面试保留邀请，站主在私有站「设置 → 隐私」绑定本实例的主助手，分别决定能否保存资料和原文。两项初始都关闭，初始策略为仅建议。绑定成功只展示一次专属密钥，直接交给可信宿主的密钥管理器。丢失时解绑再绑定。
+
+HTTP、通用 MCP、原生 MCP 均保留各自的基础认证。宿主另用 `X-ZakoJob-Connection` 请求头注入专属密钥。仅站主身份、共用 Bearer 或助手自报名称都不能提交邀请。切换主助手先解绑。站点来源、站主或共用令牌改变时，旧绑定、授权及未用确认失效，新绑定需重新授权。撤销权限不会删除原有副本，站主可在对应面试单独删信或清除整场资料。
+
+| 已绑定策略 | 助手可执行的操作 |
+|---|---|
+| 仅建议 `suggest` | 仅查询，不提交任何写入。 |
+| 逐次确认 `confirm` | 每一项写入都须由可信宿主经站主确认，普通登记也一样。 |
+| 直接登记 `direct` | 普通岗位命令沿用原权限。仅专属连接可以附带范围内的邀请内容。 |
+
+逐次确认时，宿主先向用户显示本次操作的完整目标和变更。仅在用户确认后，由受保护的同源站主端用 JSON 向 `POST /api/board/invitation-confirmations` 提交 `{policyVersion, command}`。请求须有站主身份及本站 `Origin`，`command` 使用下文的单条 HTTP 命令格式。已有岗位明确传 `jobId` 和 `expectedVersion`，首次建档并登记需明确传 `createIfMissing` 和 `newJobId`。服务端返回五分钟有效的 `confirmation` 和毫秒时间戳 `expiresAt`。宿主通过 `X-ZakoJob-Confirmation` 头随原命令提交，服务端按当前绑定、授权版本、目标、原值和完整请求比对，写入时一并消费。
+
+站主签发接口不向 Agent 开放。不要将站主会话、密钥和确认码交给模型，不要放进工具参数、日志、链接、正文或截图。若宿主不能隔离站主操作、保证真实逐次确认或安全注入请求头，关闭该任务直写。建档或新场次可提供普通预填，改期只引导用户修改原节点。若平台会记录私有参数，邀请内容由用户在网页手动补充。
 
 ## HTTP 与 MCP 操作
 
@@ -58,12 +75,23 @@ HTTP 实例须配置 `OWNER_USER_ID` 和独立的 `AGENT_API_TOKEN`。使用私�
 | `search_jobs` | GET /api/agent/jobs | 可选 `query` 搜索资料文本，`company` 和 `position` 忽略大小写精确匹配，`url` 匹配招聘链接。返回 `jobs` 含版本、结果和历史，`includeEnded=false` 只看跟进中。 |
 | `get_job` | GET /api/agent/jobs/:id | MCP 传 `jobId`。HTTP 对 ID 做路径编码。未命中时 `job` 为 `null`。 |
 | `get_schedule` | GET /api/agent/schedule | 可选 `fromDate`、`toDate` 按登记日期含两端，`kind` 取 `all`、`interview`、`deadline`，`activeOnly=true` 只看有效项。默认含历史，`schedule` 含源岗位、节点 ID、状态和原始时间。 |
+| `get_invitation_status` | POST /api/agent/invitation-status | 传 `{}` 查本连接的 `bound`、`mode`、`policyVersion`、`allowFields` 和 `allowMessage`。传单个 `eventId` 只查该事件的 `fields`、`message` 两项回执。 |
 | `create_job` | POST /api/agent/commands | 传 `jobId`、`input`。已有匹配返回候选。 |
 | `update_job` | 同上 | 传 `jobId`、`expectedVersion`、`patch`。只补空缺。资料仅限 `company`、`position`、`postingUrl`、`location`、`salary`、`jobDescription`。 |
 | `record_progress` | 同上 | 传岗位线索、`nodeId`、`step`。已有岗位须传版本。可同时补齐缺少的公司、职位、招聘链接。 |
 | `reschedule_step` | 同上 | 传 `jobId`、`expectedVersion`、`nodeId`、`previous`、`when`。只改待面试时间、未完成笔试期限或书面 Offer 答复期限。 |
 
-HTTP 写入用顶层 `kind` 指定工具名。MCP 用同名工具并去掉这个顶层字段，保留 `step.kind`。进展可选 `applied`、`assessment`（可带 `deadline`）、`interview`（可带 `round` 和 `scheduledAt`）、`oc`、`offer`（可带 `replyDeadline`）。
+HTTP 写入用顶层 `kind` 指定工具名。MCP 用同名工具并去掉这个顶层字段，保留 `step.kind`。进展可选 `applied`、`assessment`（可带 `deadline`）、`interview`（可带 `round`、`sameRound` 和 `scheduledAt`）、`oc`、`offer`（可带 `replyDeadline`）。
+
+### 单封邀请
+
+只有面试的 `record_progress` 和 `reschedule_step` 可带顶层 `invitation`。先查询本连接权限。无专属绑定时返回 `bound: false`、空版本和两项关闭。发送前剔除未授权内容。服务端收到越权内容会整次拒绝，不要改为部分重发。
+
+- `policyVersion` 使用本次查询值。`eventId` 使用本封信的独立稳定键，限 1 至 160 个英文字母、数字、点、下划线、冒号和短横线。改期新信另取键，`nodeId` 保持不变。
+- 仅在 `allowFields` 开启时传 `fields`，可用 `format`（`online` 或 `offline`）、`platform`、`entryUrl`、`location`、`preparation`。只把本场唯一核实的 HTTPS 入会链接用作入口。多链接无法区分时不选，不使用问卷、登录、确认、取消等操作链接。
+- 仅在 `allowMessage` 开启时传 `message`，须有 `subject`、`sender`、带偏移或 Z 的 ISO 发送时间 `sentAt`、`complete: true` 和完整 `text` 或 `html`。每种表示及含头信息、链接映射和元数据的规范化副本分别限 256 KiB UTF-8。预览、截断、超限或无法完整解码时不传，禁止把摘要冒充原件。不加载外部资源。
+- `fields` 和 `message` 至少提交一项。只存原文不会自动建立入会入口。仅改期且明确沿用当前入口、有资料写入权限时才可传 `invitation.keepEntry: true`。未明确沿用且未提供新入口时，旧入口随改期停用。仅入口变化、与手改冲突或安排无法核实时，由用户在网页核对。
+- 成功写入的 `receipt` 和按事件查询的结果分别标记 `fields` 与 `message`。`saved` 表示已保存，`notSubmitted` 表示未提交，`deleted` 表示已删除，`unknown` 表示无法确认。其他绑定的事件同样返回 `unknown`。响应丢失时，只用原事件键查询并读回岗位。时间一致不能证明原文落库，遇到未知、已删除或冲突时停止，通知用户。
 
 ### 隔离空板示例
 
@@ -96,9 +124,37 @@ GET /api/agent/schedule?fromDate=2027-01-08&toDate=2027-01-09&activeOnly=true
 
 应读到两份申请。第一份版本 4，仍为同一个待面试的一面，保留洛杉矶时间。第二份版本 1，笔试期限只有日期。
 
+### 在另一块隔离空板核对邀请和加试
+
+以下示例仅使用虚构数据。站主首次绑定后选择直接登记，并分别开启两项权限。本例的授权版本为 2，实际使用须以查询结果为准。宿主注入专属连接头。先确认首场邀请，登记省略轮次的新场次，再登记同轮加试并模拟原件重发。最后一次写请求只用于本地重复投递测试。
+
+```http
+POST /api/agent/invitation-status
+{}
+
+POST /api/agent/commands
+{"kind":"record_progress","company":"虚构面试社","position":"测试","createIfMissing":true,"newJobId":"sample","nodeId":"first","step":{"kind":"interview","scheduledAt":{"precision":"date","date":"2027-02-01"}},"invitation":{"policyVersion":2,"eventId":"sample-mail-1","fields":{"format":"online","entryUrl":"https://meet.example.test/j/123"},"message":{"subject":"虚构邀请","sender":"hr@example.test","sentAt":"2027-01-30T09:00:00+08:00","complete":true,"text":"请于 2 月 1 日参加面试。入会地址 https://meet.example.test/j/123"}}}
+
+POST /api/agent/invitation-status
+{"eventId":"sample-mail-1"}
+
+POST /api/agent/commands
+{"kind":"record_progress","jobId":"sample","expectedVersion":1,"nodeId":"next","step":{"kind":"interview","scheduledAt":{"precision":"date","date":"2027-02-03"}}}
+
+POST /api/agent/commands
+{"kind":"record_progress","jobId":"sample","expectedVersion":2,"nodeId":"extra","step":{"kind":"interview","round":"二面加试","sameRound":true,"scheduledAt":{"precision":"date","date":"2027-02-04"}}}
+
+POST /api/agent/commands
+{"kind":"record_progress","jobId":"sample","expectedVersion":2,"nodeId":"extra","step":{"kind":"interview","round":"二面加试","sameRound":true,"scheduledAt":{"precision":"date","date":"2027-02-04"}}}
+
+GET /api/agent/jobs/sample
+```
+
+应读到首场资料和原文均为 `saved`。岗位版本为 3，一面已通过，二面及其加试都待面试。重发返回 `alreadyRecorded`。助手读回的岗位不含邀请。可用 `npx tsx --test tests/sites/agent.test.ts tests/sites/agent-timezone.test.ts tests/sites/invitation-api.test.ts` 在本机隔离 D1 复测示例。测试不连接邮箱，不验证后台触发。
+
 ### 虚构邮件与跨日核对
 
-上例的改期通知写着「洛杉矶当地时间 2027 年 1 月 6 日 14:00 的面试改到 1 月 8 日 15:00」。用户已确认显示时区为上海时，可告知「洛杉矶 1 月 8 日 15:00，上海 1 月 9 日 07:00」。实际登记和下方预填仍用 1 月 8 日 15:00 和 `America/Los_Angeles`。
+第一块隔离空板的改期通知写着「洛杉矶当地时间 2027 年 1 月 6 日 14:00 的面试改到 1 月 8 日 15:00」。用户已确认显示时区为上海时，可告知「洛杉矶 1 月 8 日 15:00，上海 1 月 9 日 07:00」。实际登记和下方预填仍用 1 月 8 日 15:00 和 `America/Los_Angeles`。
 
 另一封虚构通知写着「笔试于明天北京时间 09:30 截止」。可信的原件发送时间为 `2027-01-31T16:30:00Z`，换到上海已是 2 月 1 日 00:30，所以「明天」是 2 月 2 日。即使转发件在 2 月 3 日才到，也不改变期限。在另一块隔离空板上，获准建档后向 `POST /api/agent/commands` 提交以下 JSON。
 
@@ -108,14 +164,14 @@ GET /api/agent/schedule?fromDate=2027-01-08&toDate=2027-01-09&activeOnly=true
 
 ### 响应与旧脚本迁移
 
-- 200 `confirmed` 表示查询或本次提交成功。200 `alreadyRecorded` 返回已核实的当前记录，不递增版本。重复来源先核实稳定事件 ID 和事实。转发改变了 ID 时，唯一且完整相同的具体安排可辅助核实，面试还须有明确一致的轮次。仅同名、仅同日或无时间不足以合并。用户撤回或丢失原件标识后无法保证绝对防重。
+- 200 `confirmed` 表示查询或本次提交成功。200 `alreadyRecorded` 返回已核实的当前记录，不递增版本。重复来源先核实稳定事件 ID 和事实。转发改变了 ID 时，唯一且完整相同的具体安排可辅助核实，面试还须有明确一致的轮次。仅同名、仅同日或无时间不足以合并。已撤回节点的旧 ID 不可复用。邀请扩展还须核对本次事件及完整内容，换标识、结果不明或事实变化时请用户核对。
 - 409 `needsConfirmation` 带 `reason`、`candidates`。例如 `ended` 提供三种选择，`profileConflict` 给出 `differences`，`previousMismatch` 表示旧安排已变化，`possibleDuplicate` 表示无法排除重复。交用户在网页核对。
 - `rejected` 看 `failure.reason`。400 输入无效，403 未授权或批次。涉及候选匹配或跨岗位查重时，提交前会核对整板的岗位 ID 和版本，其他岗位同时更新也可能返回 409 `versionConflict`。请重读并核实该通知是否仍适用。超时或回包丢失按 `unconfirmed` 处理，先读取岗位和节点，无法确认时通知用户。
 - 删除命令数组和 `{"commands":[...]}`。即使只有一项也会整批返回 403，零执行。旧单条 `create-job`、`update-profile`、`log-step` 服从相同限制。旧 `update-step` 只保留单时间字段并须在顶层补 `previous`，建议改用 `reschedule_step`。禁止撤回、设置或清除结果、星标、标记已面或完成、清空、覆盖、偏好、权限和备份操作。自报确认不会放宽权限。
 
 ## 人工预填
 
-静态版只在当前浏览器和站点来源的 IndexedDB 中保存。无直写授权时也可用预填。将以下任一 JSON 用 UTF-8 编码再转无填充 Base64URL，附到看板首页的 `#prefill=` 片段。链接仅含待核实字段，生成、打开和取消都不写库。以下新进展示例适用于尚未登记该场面试的岗位。
+静态版只在当前浏览器和站点来源的 IndexedDB 中保存。无直写授权时也可用预填。将以下任一 JSON 用 UTF-8 编码再转无填充 Base64URL，附到看板首页的 `#prefill=` 片段。链接仅含待核实字段，生成、打开和取消都不写库。以下新进展示例适用于尚未登记该场面试的岗位。明确同轮加试在 `step` 内加 `sameRound: true`。不要在预填或 JD 中附带邀请资料、原文、会议地址、凭据或授权。改期请在原节点编辑，不生成新增预填。
 
 ```json
 {"mode":"create-job","url":"https://jobs.example.test/role/42","company":"示例招聘","position":"后端","jd":"维护服务端"}
