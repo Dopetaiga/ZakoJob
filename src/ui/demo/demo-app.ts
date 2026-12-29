@@ -62,7 +62,7 @@ export function mountDemoApp(container: HTMLElement): void {
         <button type="button" class="zj-demo-chip" data-font="fallback">系统回退字体</button>
       </div>
       <div class="zj-demo-group">
-        <a class="zj-demo-chip" href="./schedule-demo.html" data-link="schedule-demo">日程与时间线 10 场景 ↗</a>
+        <a class="zj-demo-chip" href="./schedule-demo.html" data-link="schedule-demo">日程与面试邀请 ↗</a>
         <button type="button" class="zj-demo-chip" data-action="open-settings">设置 → 关于</button>
         <button type="button" class="zj-demo-chip is-primary" data-action="add-job">+ 添加岗位</button>
       </div>
