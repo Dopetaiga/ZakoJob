@@ -18,6 +18,7 @@ import { startDemoServer, type DemoServer } from '../browser/vite-demo-server.ts
 import { verifyBackupShape, verifyEndedNonEmptyTarget, type RestoreVerification } from './fictional-data.ts';
 import type { BackupFile } from '../../src/data/index.ts';
 import { startD1Worker, type D1WorkerHandle } from './d1-harness.ts';
+import { legacyBackup, verifyReopenedBackup, verifyRoundCorrections } from './v1-applications.ts';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 /** 含时间戳的运行证据：gitignored 的根 test-results/cross-store，不入库。 */
@@ -91,6 +92,39 @@ before(async () => {
 after(async () => {
   await browser?.close();
   await server?.close();
+});
+
+it('v0.3 旧版 v1 备份经 IndexedDB → D1 → IndexedDB 重开后保留申请状态并按实读节点推算', async () => {
+  async function restoreInBrowser(backup: BackupFile, timezoneId: string): Promise<BackupFile> {
+    const context = await browser.newContext({ timezoneId });
+    try {
+      const db = `${RESTORED_DB}-v1`;
+      const writer = await openHarnessPage(context);
+      await callHarness(writer, 'restoreV1', db, backup);
+      await writer.close();
+      const reader = await openHarnessPage(context);
+      const version = await reader.evaluate(async name =>
+        (await indexedDB.databases()).find(item => item.name === name)?.version, db);
+      assert.equal(version, 1);
+      return await callHarness(reader, 'verifyV1', db) as BackupFile;
+    } finally {
+      await context.close();
+    }
+  }
+
+  const local = await restoreInBrowser(legacyBackup, 'Asia/Shanghai');
+  const worker = await startD1Worker();
+  try {
+    const store = await worker.createOwnerStore();
+    assert.deepEqual(await store.importBackup(local), { status: 'confirmed' });
+    await worker.restart();
+    const exported = await verifyReopenedBackup(await worker.createOwnerStore());
+    await verifyRoundCorrections({ openStore: () => worker.createOwnerStore() });
+    const restored = await restoreInBrowser(exported, 'America/Los_Angeles');
+    assert.deepEqual(restored, legacyBackup);
+  } finally {
+    await worker.close();
+  }
 });
 
 describe('persist-job-data 4.1/4.2 · 跨适配器契约场景（真实浏览器 IndexedDB）', () => {

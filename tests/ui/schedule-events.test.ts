@@ -2,6 +2,8 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { listJobSchedule, type Job, type JobScheduleFilter } from '../../src/domain/index.ts';
+import { domainJobToCardData } from '../../src/ui/store-bridge.ts';
 import type { JobCardData, JobStep } from '../../src/ui/types.ts';
 import { listScheduleEvents } from '../../src/ui/schedule-events.ts';
 
@@ -19,6 +21,47 @@ function makeJob(overrides: Partial<JobCardData> = {}): JobCardData {
 }
 
 describe('跨岗位日程事件投影', () => {
+  it('切换运行时区后，日历与领域查询按原始日期、时区及状态返回相同安排', () => {
+    const date = '2026-12-31';
+    const job: Job = {
+      id: 'active', profile: { company: '云杉', position: '开发' },
+      version: 5, starred: false, outcome: null,
+      flow: [
+        { kind: 'assessment', id: 'done', completed: true, deadline: { precision: 'date', date } },
+        { kind: 'interview', id: 'next', round: '技术面', status: 'pending',
+          scheduledAt: { precision: 'datetime', date, time: '23:55', timeZone: 'America/Los_Angeles' } },
+        { kind: 'offer', id: 'reply', replyDeadline: { precision: 'date', date } },
+        { kind: 'interview', id: 'new-year', round: '终面', status: 'pending',
+          scheduledAt: { precision: 'date', date: '2027-01-01' } },
+      ],
+    };
+    const jobs: Job[] = [job, { ...job, id: 'ended', outcome: { status: 'declinedByUser' } }];
+    const cards = jobs.map(domainJobToCardData);
+    const range = { fromDate: date, toDate: date };
+    const filters: JobScheduleFilter[] = [
+      {}, range, { ...range, activeOnly: true }, { ...range, kind: 'interview' },
+      { ...range, kind: 'deadline', activeOnly: true },
+    ];
+    const original = process.env.TZ;
+    try {
+      for (const zone of ['Asia/Shanghai', 'America/Los_Angeles']) {
+        process.env.TZ = zone;
+        for (const filter of filters) {
+          const events = listScheduleEvents(cards, filter);
+          assert.deepEqual(events, listJobSchedule(jobs, filter).map(entry => ({
+            jobId: entry.jobId, stepId: entry.nodeId, company: '云杉', position: '开发',
+            date: entry.when.date, label: entry.label, status: entry.status, active: entry.active,
+            ...(entry.when.precision === 'datetime'
+              ? { time: entry.when.time, timeZone: entry.when.timeZone } : {}),
+          })));
+        }
+      }
+    } finally {
+      if (original === undefined) delete process.env.TZ;
+      else process.env.TZ = original;
+    }
+  });
+
   it('面试节点按实际轮次投影，待面试计入有效安排，已面仍可见但不再有效', () => {
     const jobs = [
       makeJob({
