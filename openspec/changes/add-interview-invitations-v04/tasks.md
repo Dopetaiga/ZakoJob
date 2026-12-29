@@ -38,7 +38,7 @@
 
 ## 6. 整合验收
 
-- [ ] 6.1 跑 `npm run typecheck`、`npm test`、`npm run build`、`npm run build:sites`、`npx playwright test -c tests/browser/playwright.config.ts` 和 `npx tsx --test "tests/status-actions/*.spec.ts"`，记录提交、环境、结果与未测项目。
+- [x] 6.1 跑 `npm run typecheck`、`npm test`、`npm run build`、`npm run build:sites`、`npx playwright test -c tests/browser/playwright.config.ts` 和 `npx tsx --test "tests/status-actions/*.spec.ts"`，记录提交、环境、结果与未测项目。
 - [x] 6.2 用虚构数据交付桌面与手机截图，实测 320、390、430、1024、1199、1200、1440px，核对触控、无整页横向溢出、键盘焦点、查看历史不影响主动作、保存反馈无跳动和双端重读。
 - [x] 6.3 独立报告虚构集与已获准本机私有集的分类、入会链接、时区、误登记与漏登记结果。有可用本地提取程序才执行私人原文评估，缺失则记录未测及原因。严禁上传私有数据，禁止把样本自检当提取成绩。
 - [x] 6.4 在隔离副本验证 v0.3 后续接 v0.4 的规范合并顺序，执行 `openspec validate add-interview-invitations-v04 --strict`，核对主工作区未夹带私人数据或部署配置。
