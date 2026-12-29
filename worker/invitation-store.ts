@@ -3,6 +3,7 @@ import type {
   InvitationAgent, InvitationDetail, InvitationEvent, InvitationMessage, InvitationPolicy,
   InvitationState, JobCommand,
 } from '../src/data/contract.ts';
+import { applyInvitationChange, type InvitationChange } from '../src/data/invitations.ts';
 
 export interface StoredInvitationPolicy {
   version: number;
@@ -26,7 +27,7 @@ export interface AgentWriteOptions extends InvitationAgent {
   fingerprint?: string;
 }
 
-const writesEnabled = 'NOT EXISTS (SELECT 1 FROM invitation_write_pause)';
+export const writesEnabled = 'NOT EXISTS (SELECT 1 FROM invitation_write_pause)';
 
 export async function isInvitationWritePaused(db: D1Database): Promise<boolean> {
   return !!await db.prepare('SELECT 1 FROM invitation_write_pause LIMIT 1').first();
@@ -123,7 +124,7 @@ export function agentWriteGuard(db: D1Database, options?: AgentWriteOptions) {
     ${invitation?.fields ? 'AND allow_fields = 1' : ''}
     ${invitation?.message ? 'AND allow_message = 1' : ''})`;
   return {
-    condition: invitation ? `${condition} AND ${writesEnabled}` : condition,
+    condition,
     values: [bindingId, policyVersion, confirmation ? 'confirm' : 'direct'],
     writes: confirmation
       ? [matchConfirmation(db, 'DELETE', { ...confirmation, bindingId, policyVersion })]
@@ -143,13 +144,26 @@ interface DetailRow {
   sources: string;
 }
 
+function readFields(db: D1Database, jobId: string, nodeId: string) {
+  return db.prepare(`SELECT entry_status AS entryStatus, fields, sources FROM invitations
+    WHERE job_id = ? AND node_id = ?`).bind(jobId, nodeId);
+}
+
+function assembleDetail(
+  jobId: string, nodeId: string, row: DetailRow | undefined, messages: InvitationMessage[],
+): InvitationDetail | null {
+  return row ? {
+    jobId, nodeId, entryStatus: row.entryStatus, fields: JSON.parse(row.fields),
+    sources: JSON.parse(row.sources), messages,
+  } : null;
+}
+
 /** 指定场次的资料与信件取自同一快照。同一发送时刻保持录入顺序。 */
 export async function getInvitation(
   db: D1Database, jobId: string, nodeId: string,
 ): Promise<InvitationDetail | null> {
   const [details, letters] = await db.batch<DetailRow | { message: string }>([
-    db.prepare(`SELECT entry_status AS entryStatus, fields, sources FROM invitations
-      WHERE job_id = ? AND node_id = ?`).bind(jobId, nodeId),
+    readFields(db, jobId, nodeId),
     db.prepare(`SELECT message FROM invitation_messages
       WHERE job_id = ? AND node_id = ? ORDER BY rowid`).bind(jobId, nodeId),
   ]);
@@ -157,12 +171,9 @@ export async function getInvitation(
   if (!row) return null;
   const messages = (letters.results as { message: string }[])
     .map(({ message }) => JSON.parse(message) as InvitationMessage);
-  const sent = (message: InvitationMessage) => message.sentAt ? Date.parse(message.sentAt) : 0;
+  const sent = (message: InvitationMessage) => message.sentAt ? Date.parse(message.sentAt) : -Infinity;
   messages.sort((a, b) => sent(b) - sent(a));
-  return {
-    jobId, nodeId, entryStatus: row.entryStatus, fields: JSON.parse(row.fields),
-    sources: JSON.parse(row.sources), messages,
-  };
+  return assembleDetail(jobId, nodeId, row, messages);
 }
 
 export async function readInvitationEvent(db: D1Database, eventId: string): Promise<InvitationEvent | null> {
@@ -173,4 +184,81 @@ export async function readInvitationEvent(db: D1Database, eventId: string): Prom
 
 export async function isNodeWithdrawn(db: D1Database, nodeId: string): Promise<boolean> {
   return !!await db.prepare('SELECT 1 FROM withdrawn_nodes WHERE node_id = ?').bind(nodeId).first();
+}
+
+/** 写入只取场次资料、消息键和去重回执。历史正文不会参与重写或被拼回岗位。 */
+async function readInvitationForChange(db: D1Database, jobId: string, nodeId: string, eventId?: string) {
+  const [fields, keys, receipts, removed] = await db.batch([
+    readFields(db, jobId, nodeId),
+    db.prepare('SELECT event_id AS eventId FROM invitation_messages WHERE job_id = ? AND node_id = ?')
+      .bind(jobId, nodeId),
+    db.prepare(`SELECT receipt FROM invitation_events WHERE (job_id = ? AND node_id = ?) OR event_id = ?`)
+      .bind(jobId, nodeId, eventId ?? null),
+    db.prepare('SELECT 1 FROM withdrawn_nodes WHERE node_id = ?').bind(nodeId),
+  ]);
+  // 共享操作只按 eventId 筛选已有原文，去重使用回执中的摘要。只有本次新增的信件有完整内容。
+  const detail = assembleDetail(jobId, nodeId, fields.results[0] as DetailRow, keys.results as InvitationMessage[]);
+  const events = (receipts.results as { receipt: string }[]).map(row => JSON.parse(row.receipt) as InvitationEvent);
+  return { detail, events, withdrawn: removed.results.length > 0 };
+}
+
+/** 新事件只能插入。删除时只允许改写当前目标的原有回执，不能接管并发提交的事件键。 */
+function writeReceipt(db: D1Database, event: InvitationEvent, deleting: boolean) {
+  const { eventId, jobId, nodeId } = event;
+  return deleting
+    ? db.prepare('UPDATE invitation_events SET receipt = ? WHERE event_id = ? AND job_id = ? AND node_id = ?')
+      .bind(JSON.stringify(event), eventId, jobId, nodeId)
+    : db.prepare(`INSERT INTO invitation_events (receipt, event_id, job_id, node_id)
+        VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING`)
+      .bind(JSON.stringify(event), eventId, jobId, nodeId);
+}
+
+/** 调用方把这里返回的每条语句与岗位条件更新放入同一次 commitWrites。 */
+export async function prepareInvitationWrites(
+  db: D1Database, change: Pick<InvitationChange, 'previous' | 'job' | 'command'>, agent?: AgentWriteOptions,
+) {
+  const { command, job } = change;
+  const writes: D1PreparedStatement[] = [];
+  const unchanged = { ok: true as const, job, writes, replay: false };
+  if (!('nodeId' in command) && command.kind !== 'remove-latest-step') return unchanged;
+  const { jobId } = command;
+  const nodeId = command.kind === 'remove-latest-step' ? command.expectedLastNodeId : command.nodeId;
+  const input = 'invitation' in command ? command.invitation : undefined;
+  // 无扩展的新节点只需在岗位 INSERT/UPDATE 中拦截已撤回 ID。
+  if (command.kind === 'log-step' && !input) return unchanged;
+  if (command.kind === 'update-step' && command.payload.targetKind !== 'interview') return unchanged;
+  const stored = await readInvitationForChange(db, jobId, nodeId, input?.eventId);
+  const result = applyInvitationChange({ ...change, ...stored, agent });
+  if (!result.ok) return result;
+  if (result.replay) return { ...unchanged, job: result.job, replay: true };
+  const { detail, events, withdrawn } = result;
+  if (withdrawn) {
+    writes.push(db.prepare('INSERT INTO withdrawn_nodes (node_id) VALUES (?) ON CONFLICT DO NOTHING').bind(nodeId));
+  }
+  if (detail && detail !== stored.detail) {
+    writes.push(db.prepare(`INSERT INTO invitations (job_id, node_id, entry_status, fields, sources)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(job_id, node_id) DO UPDATE SET
+      entry_status = excluded.entry_status, fields = excluded.fields, sources = excluded.sources`)
+      .bind(jobId, nodeId, detail.entryStatus, JSON.stringify(detail.fields), JSON.stringify(detail.sources)));
+  } else if (!detail && stored.detail) {
+    writes.push(db.prepare('DELETE FROM invitations WHERE job_id = ? AND node_id = ?').bind(jobId, nodeId));
+  }
+  for (const event of events) {
+    const receipt = agent?.fingerprint && input ? { ...event, fingerprint: agent.fingerprint } : event;
+    writes.push(writeReceipt(db, receipt, !input));
+  }
+  if (input?.message) {
+    const message = detail?.messages.find(m => m.eventId === input.eventId);
+    if (!message?.text) throw new Error('新增原文未能保存。');
+    writes.push(db.prepare(`INSERT INTO invitation_messages (event_id, job_id, node_id, message)
+      VALUES (?, ?, ?, ?)`).bind(message.eventId, jobId, nodeId, JSON.stringify(message)));
+  }
+  if (stored.detail && (!detail || command.kind === 'delete-message')) {
+    for (const { eventId } of stored.detail.messages) {
+      if (detail && command.kind === 'delete-message' && eventId !== command.eventId) continue;
+      writes.push(db.prepare('DELETE FROM invitation_messages WHERE job_id = ? AND node_id = ? AND event_id = ?')
+        .bind(jobId, nodeId, eventId));
+    }
+  }
+  return { ...unchanged, job: result.job };
 }
