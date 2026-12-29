@@ -1,0 +1,68 @@
+[
+  {
+    "id": "mail-a",
+    "classification": "invitation",
+    "decision": "propose",
+    "interview": {
+      "company": "折星雾盒工坊",
+      "position": "云图编辑器开发",
+      "date": "2031-04-10",
+      "time": "14:30",
+      "timeZone": "Asia/Shanghai",
+      "round": null,
+      "format": "video",
+      "entryLinkIndex": 2
+    }
+  },
+  {
+    "id": "mail-b",
+    "classification": "invitation",
+    "decision": "propose",
+    "interview": {
+      "company": "折星雾盒工坊",
+      "position": "图形工具测试",
+      "date": "2031-04-11",
+      "time": "16:00",
+      "timeZone": "America/Los_Angeles",
+      "round": null,
+      "format": "video",
+      "entryLinkIndex": 1
+    }
+  },
+  {
+    "id": "mail-c",
+    "classification": "survey",
+    "decision": "ignore",
+    "interview": null
+  },
+  {
+    "id": "mail-d",
+    "classification": "reschedule_request",
+    "decision": "ignore",
+    "interview": null
+  },
+  {
+    "id": "mail-e",
+    "classification": "clarification",
+    "decision": "review",
+    "interview": null
+  },
+  {
+    "id": "mail-f",
+    "classification": "clarification",
+    "decision": "ignore",
+    "interview": null
+  },
+  {
+    "id": "mail-g",
+    "classification": "reschedule_request",
+    "decision": "review",
+    "interview": null
+  },
+  {
+    "id": "mail-h",
+    "classification": "forward_test",
+    "decision": "ignore",
+    "interview": null
+  }
+]

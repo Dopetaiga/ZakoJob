@@ -1,0 +1,130 @@
+[
+  {
+    "id": "mail-a",
+    "thread": "thread-a",
+    "direction": "incoming",
+    "subject": "折星雾盒工坊｜视频面试邀请",
+    "from": "invite@mistbox.example.test",
+    "sentAt": "2031-04-07T02:15:00Z",
+    "parts": [
+      {
+        "type": "text/html",
+        "text": "<html><body><a href=\"https://about.example.test/studio\"><img src=\"https://assets.example.test/mistbox/banner.png\" alt=\"工坊介绍\"></a><p>你好，折星雾盒工坊邀请你参加云图编辑器开发岗位的视频面试。</p><table><tr><th>面试时间</th><td>2031-04-10 14:30 北京时间</td></tr></table><p>请提前阅读<a href=\"https://guide.example.test/camera\">设备调试说明</a>。</p><p><a href=\"https://rooms.example.test/join/cloud\">进入视频面试</a></p><p>如需调整，请查看<a href=\"https://guide.example.test/change\">改期流程</a>。</p><img src=\"https://assets.example.test/mistbox/footer.png\" alt=\"页尾\"></body></html>"
+      }
+    ]
+  },
+  {
+    "id": "mail-b",
+    "thread": "thread-b",
+    "direction": "incoming",
+    "subject": "折星雾盒工坊｜视频面试邀请",
+    "from": "invite@mistbox.example.test",
+    "sentAt": "2031-04-07T03:40:00Z",
+    "parts": [
+      {
+        "type": "text/html",
+        "text": "<html><body><img src=\"https://assets.example.test/mistbox/header.png\" alt=\"折星雾盒工坊\"><p>你好！感谢应聘折星雾盒工坊的图形工具测试岗位。视频面试定于洛杉矶当地时间 2031-04-11 16:00（America/Los_Angeles）。</p><p><a href=\"https://rooms.example.test/check\">测试音视频</a></p><a class=\"enter\" href=\"https://rooms.example.test/join/palette\"><strong>进入视频面试</strong></a><p>遇到问题可阅读<a href=\"https://guide.example.test/help\">常见问题</a>。</p><img src=\"https://assets.example.test/mistbox/sign.png\" alt=\"落款\"></body></html>"
+      }
+    ]
+  },
+  {
+    "id": "mail-c",
+    "thread": "thread-c",
+    "direction": "incoming",
+    "subject": "折星雾盒工坊｜视频面试满意度问卷",
+    "from": "feedback@mistbox.example.test",
+    "sentAt": "2031-04-10T08:10:00Z",
+    "parts": [
+      {
+        "type": "text/html",
+        "text": "<p>感谢参加折星雾盒工坊云图编辑器开发岗位的视频面试。请评价 2031-04-10 14:30 北京时间这场面试的体验。</p><p><a href=\"https://feedback.example.test/cloud\">填写满意度问卷</a></p>"
+      }
+    ]
+  },
+  {
+    "id": "mail-d",
+    "thread": "thread-d",
+    "direction": "outgoing",
+    "subject": "关于面试时间调整",
+    "from": "candidate@inbox.example.test",
+    "sentAt": "2031-04-14T01:05:00Z",
+    "parts": [
+      {
+        "type": "text/plain",
+        "text": "你好，我有行程冲突，能否把面试改到 2031-04-17 下午？"
+      },
+      {
+        "type": "text/html",
+        "text": "<p>你好，我有行程冲突，能否把面试改到 2031-04-17 下午？</p>"
+      }
+    ]
+  },
+  {
+    "id": "mail-e",
+    "thread": "thread-d",
+    "direction": "incoming",
+    "subject": "回复：关于面试时间调整",
+    "from": "coordination@mistbox.example.test",
+    "sentAt": "2031-04-14T01:50:00Z",
+    "parts": [
+      {
+        "type": "text/plain",
+        "text": "请问是哪一个岗位？原面试安排在什么时间？\n\n> 你好，我有行程冲突，能否把面试改到 2031-04-17 下午？"
+      },
+      {
+        "type": "text/html",
+        "text": "<p>请问是哪一个岗位？原面试安排在什么时间？</p><blockquote><p>你好，我有行程冲突，能否把面试改到 2031-04-17 下午？</p></blockquote>"
+      }
+    ]
+  },
+  {
+    "id": "mail-f",
+    "thread": "thread-d",
+    "direction": "outgoing",
+    "subject": "回复：关于面试时间调整",
+    "from": "candidate@inbox.example.test",
+    "sentAt": "2031-04-14T02:10:00Z",
+    "parts": [
+      {
+        "type": "text/plain",
+        "text": "我投了多个岗位，能否先帮忙查一下是哪场面试？\n\n> 请问是哪一个岗位？原面试安排在什么时间？\n> > 你好，我有行程冲突，能否把面试改到 2031-04-17 下午？"
+      },
+      {
+        "type": "text/html",
+        "text": "<p>我投了多个岗位，能否先帮忙查一下是哪场面试？</p><blockquote><p>请问是哪一个岗位？原面试安排在什么时间？</p><blockquote><p>你好，我有行程冲突，能否把面试改到 2031-04-17 下午？</p></blockquote></blockquote>"
+      }
+    ]
+  },
+  {
+    "id": "mail-g",
+    "thread": "thread-d",
+    "direction": "incoming",
+    "subject": "回复：关于面试时间调整",
+    "from": "coordination@mistbox.example.test",
+    "sentAt": "2031-04-14T02:45:00Z",
+    "parts": [
+      {
+        "type": "text/plain",
+        "text": "如果可以调整，2031-04-17 15:00 方便吗？这只是备选时间，尚未确认。\n\n> 我投了多个岗位，能否先帮忙查一下是哪场面试？"
+      },
+      {
+        "type": "text/html",
+        "text": "<p>如果可以调整，2031-04-17 15:00 方便吗？这只是备选时间，尚未确认。</p><blockquote><p>我投了多个岗位，能否先帮忙查一下是哪场面试？</p></blockquote>"
+      }
+    ]
+  },
+  {
+    "id": "mail-h",
+    "thread": "thread-e",
+    "direction": "incoming",
+    "subject": "折星雾盒工坊｜视频面试邀请",
+    "from": "relay@inbox.example.test",
+    "sentAt": "2031-04-15T05:20:00Z",
+    "parts": [
+      {
+        "type": "text/plain",
+        "text": "自动转发测试。此信仅用于检查标题过滤规则和转发通道，未安排面试。"
+      }
+    ]
+  }
+]
