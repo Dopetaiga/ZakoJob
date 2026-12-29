@@ -104,7 +104,10 @@ test('首次登记校验失败不建档，成功只 INSERT 一次，链接匹配
   assert.deepEqual(saved, {
     ...initial, profile: { postingUrl, company: next.company, position: next.position },
     starred: true, version: 3,
-    flow: [...initial.flow, { ...next.step, id: next.nodeId, round: '三面', status: 'pending' }],
+    flow: [
+      { ...initial.flow[0], status: 'done', passedBy: { nodeId: next.nodeId, previousStatus: 'pending' } },
+      { ...next.step, id: next.nodeId, round: '三面', status: 'pending' },
+    ],
   });
 });
 

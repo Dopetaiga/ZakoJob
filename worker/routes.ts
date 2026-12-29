@@ -14,10 +14,15 @@ import {
   importBackup,
   listJobs,
   savePreferencesPatch,
+  submitInvitation,
   submitJobCommand,
 } from './board.ts';
 import { runAgentCommand, runAgentTool } from './agent-service.ts';
-import type { BackupFile } from '../src/data/contract.ts';
+import { AgentInputError, requireFields } from './agent-input.ts';
+import { readConnection } from './invitation-credentials.ts';
+import { changePolicy, issueConfirmation, ownerPolicy } from './invitation-policy.ts';
+import { getInvitation, listInvitationStates } from './invitation-store.ts';
+import type { BackupFile, InvitationCommand } from '../src/data/contract.ts';
 
 const OWNER_HEADER = 'oai-authenticated-user-id';
 const AGENT_PATH_PREFIX = '/api/agent/';
@@ -28,6 +33,7 @@ export interface BoardRequestOptions {
   ownerUserId: string | undefined;
   /** 外部 Agent 直写接口的独立凭据；未配置时 Agent API 保持关闭。 */
   agentApiToken?: string;
+  nativeMcpEnabled?: boolean;
   /** 测试专用故障注入；生产入口从不提供。 */
   faults?: BoardFaults;
 }
@@ -39,7 +45,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 export function guardOwner(request: Request, ownerUserId: string | undefined): Response | null {
-  if (!ownerUserId) {
+  if (!ownerUserId?.trim()) {
     return json({ error: '实例未配置所有者，数据接口已停用。', code: 'OWNER_NOT_CONFIGURED' }, 503);
   }
   const identity = request.headers.get(OWNER_HEADER);
@@ -141,15 +147,22 @@ export async function handleBoardRequest(
   if (denied) {
     return { handled: true, response: denied };
   }
+  if (!agentRoute && (request.headers.has('X-ZakoJob-Connection') || request.headers.has('X-ZakoJob-Confirmation') ||
+      /^Bearer\s/i.test(request.headers.get('Authorization') ?? ''))) {
+    return { handled: true, response: json({ error: '请从站主页面操作。', code: 'OWNER_ONLY' }, 403) };
+  }
   const origin = request.headers.get('Origin');
   if (!agentRoute && !['GET', 'HEAD'].includes(request.method) && origin && origin !== url.origin) {
     return { handled: true, response: json({ error: '请从当前站点保存。' }, 403) };
   }
 
   try {
-    const response = await routeApi(request, url, db, options.faults);
+    const response = await routeApi(request, url, db, options);
     return { handled: true, response };
   } catch (error) {
+    if (error instanceof AgentInputError) {
+      return { handled: true, response: json({ error: error.message, code: 'INVALID_BODY' }, error.status) };
+    }
     if (error instanceof BodyError) {
       return { handled: true, response: json({ error: error.message, code: 'INVALID_BODY' }, 400) };
     }
@@ -170,10 +183,12 @@ async function routeApi(
   request: Request,
   url: URL,
   db: D1Database,
-  faults?: BoardFaults,
+  options: BoardRequestOptions,
 ): Promise<Response> {
   const path = url.pathname;
   const method = request.method;
+  const connection = readConnection(request, options.ownerUserId!, options.agentApiToken);
+  const enabled = !!options.agentApiToken?.trim() || !!options.nativeMcpEnabled;
 
   if ((method === 'GET' || method === 'HEAD') && path === '/api/board/health') {
     return new Response(null, { status: 204 });
@@ -190,8 +205,46 @@ async function routeApi(
   }
 
   if (path === '/api/agent/commands' && method === 'POST') {
-    const result = await runAgentCommand(db, await readJsonBody(request));
+    const result = await runAgentCommand(db, await readJsonBody(request), connection);
     return json(result.body, result.status);
+  }
+
+  if (path === '/api/agent/invitation-status' && method === 'POST') {
+    const result = await runAgentTool(db, 'get_invitation_status', await readJsonBody(request), connection);
+    return json(result.body, result.status);
+  }
+
+  if (path.startsWith('/api/board/invitation')) {
+    if (method !== 'GET' && request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return json({ error: '请提交 JSON。', code: 'INVALID_BODY' }, 400);
+    }
+    if (path === '/api/board/invitations') {
+      if (method === 'GET') return json({ states: await listInvitationStates(db) });
+      if (method === 'POST') return json(await submitInvitation(db, await readJsonBody(request) as InvitationCommand));
+    }
+    if (path === '/api/board/invitations/detail' && method === 'POST') {
+      const target = await readJsonBody(request);
+      requireFields(target, ['jobId', 'nodeId']);
+      const { jobId, nodeId } = target;
+      if (typeof jobId !== 'string' || !jobId.trim() || typeof nodeId !== 'string' || !nodeId.trim()) {
+        throw new BodyError('请指定一场面试。');
+      }
+      return json({ detail: await getInvitation(db, jobId, nodeId) });
+    }
+    if (path === '/api/board/invitation-policy') {
+      if (method === 'GET') return json({ policy: await ownerPolicy(db, connection, enabled) });
+      if (method === 'PUT') {
+        const outcome = await changePolicy(db, connection, enabled, await readJsonBody(request));
+        return json(outcome, outcome.status === 'rejected' ? 409 : 200);
+      }
+    }
+    if (path === '/api/board/invitation-confirmations' && method === 'POST') {
+      if (!enabled || request.headers.get('Origin') !== url.origin) {
+        return json({ error: '请在当前站点确认。', code: 'OWNER_ONLY' }, 403);
+      }
+      return json(await issueConfirmation(db, connection, await readJsonBody(request)));
+    }
+    return json({ error: '请求方法不受支持。', code: 'METHOD_NOT_ALLOWED' }, 405);
   }
 
   if (path === '/api/board/jobs') {
@@ -252,7 +305,7 @@ async function routeApi(
 
   if (path === '/api/board/backup/import' && method === 'POST') {
     const body = await readJsonBody(request);
-    const result = await importBackup(db, body, faults);
+    const result = await importBackup(db, body, options.faults);
     if (result.ok) {
       return json({ status: 'confirmed' });
     }
@@ -275,6 +328,7 @@ async function routeApi(
     path === '/api/agent/jobs' ||
     path === '/api/agent/schedule' ||
     path === '/api/agent/commands' ||
+    path === '/api/agent/invitation-status' ||
     /^\/api\/agent\/jobs\/[^/]+$/.test(path);
   if (knownPath) {
     return json({ error: '请求方法不受支持。', code: 'METHOD_NOT_ALLOWED' }, 405);
