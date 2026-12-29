@@ -17,6 +17,7 @@ const worker = {
     const result = await handleBoardRequest(request, env.DB, {
       ownerUserId: env.OWNER_USER_ID,
       agentApiToken: env.AGENT_API_TOKEN,
+      nativeMcpEnabled: env.SITES_MCP_ENABLED === 'true',
     });
     if (result.handled) {
       return result.response;

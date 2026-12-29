@@ -30,6 +30,20 @@ const deadline = {
 const clues = { company: text, position: text, postingUrl: { ...text, pattern: '^https?://' } };
 const profile = object({ ...clues, location: text, salary: text, jobDescription: text });
 const target = { jobId: text, expectedVersion: { type: 'integer', minimum: 1 } };
+const eventId = { ...text, pattern: '^[A-Za-z0-9._:-]{1,160}$', description: '本封来信独立且稳定的来源键，不含邮箱地址，不得使用节点 ID。' };
+const invitation = {
+  eventId, policyVersion: { type: 'integer', minimum: 1 },
+  fields: object({
+    format: { enum: ['online', 'offline'] }, platform: text, location: text,
+    entryUrl: { ...text, pattern: '^https://', description: '仅用于此场的单一入会地址，排除确认、登录或问卷。' },
+    preparation: text,
+  }),
+  message: object({
+    subject: text, sender: text, sentAt: { ...text, format: 'date-time' }, complete: { const: true },
+    text, html: text,
+  }, ['subject', 'sender', 'sentAt', 'complete']),
+};
+const privateRules = '仅面试可选 invitation。先查 get_invitation_status。仅在专属连接、授权及宿主保密能力均已核实后提交允许的 fields 或完整 message。凭据不得作为工具参数。';
 const step = {
   oneOf: [
     object({ kind: { enum: ['applied', 'oc'] } }, ['kind']),
@@ -64,16 +78,21 @@ export const agentTools = [
   tool('record_progress', '登记一条新进展。已有岗位须带已读版本。未注明面试轮次时省略 round。'
     + '确认新场次会同步上一面通过。同轮加试传 sameRound: true，重发、改期或意图不清时不追加。'
     + '仅获准在无匹配时建档才传 createIfMissing 和稳定的 newJobId。' + sourceTimeRules
-    + '日期已知但时区不明时可提供省略 step.timeZone 的人工预填链接，提醒用户核对来源时区。', object({
+    + '日期已知但时区不明时可提供省略 step.timeZone 的人工预填链接，提醒用户核对来源时区。' + privateRules, object({
     ...target, ...clues, nodeId: { ...text, description: '来源事件派生的稳定 ID，重试时沿用。' },
     step, createIfMissing: { type: 'boolean' }, newJobId: text,
+    invitation: object(invitation, ['eventId', 'policyVersion']),
   }, ['nodeId', 'step']), false),
-  tool('reschedule_step', '仅按明确通知改期。分别核对原安排和新安排的来源时区，原值不符时停止。' + sourceTimeRules, object({
+  tool('reschedule_step', '仅按明确通知改期。分别核对原安排和新安排的来源时区，原值不符时停止。' + sourceTimeRules + privateRules, object({
     ...target, nodeId: { ...text, description: '沿用原待办节点 ID。' },
     previous: {
       description: '通知所指的原安排，只有原先待定才传 null。不得用新读到的时间替换通知原值。',
       anyOf: [deadline, { type: 'null' }],
     },
     when: { ...deadline, description: '通知明确的新安排，保留其来源当地日期、时刻和时区。' },
+    invitation: object({
+      ...invitation, keepEntry: { type: 'boolean', description: '仅已明确沿用原会议入口且有资料权限时传 true。' },
+    }, ['eventId', 'policyVersion']),
   }, ['jobId', 'expectedVersion', 'nodeId', 'previous', 'when']), false),
+  tool('get_invitation_status', '不带参数查询当前连接可写范围与版本。传 eventId 核对单封来信的资料及原文回执。结果未知须停止并核对。', object({ eventId }), true),
 ];
