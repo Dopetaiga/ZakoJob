@@ -104,9 +104,9 @@ export function handleFocusTrapTab(
   if (event.key !== 'Tab') return;
   const focusables = Array.from(
     container.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])',
     ),
-  ).filter((el) => !el.hidden);
+  ).filter(el => !el.closest('[hidden], [inert]') && el.getClientRects().length > 0);
   if (focusables.length === 0) {
     event.preventDefault();
     return;
@@ -117,10 +117,10 @@ export function handleFocusTrapTab(
   if (event.shiftKey) {
     if (!active || active === first || !container.contains(active)) {
       event.preventDefault();
-      last.focus({ preventScroll: true });
+      last.focus();
     }
   } else if (!active || active === last || !container.contains(active)) {
     event.preventDefault();
-    first.focus({ preventScroll: true });
+    first.focus();
   }
 }

@@ -172,6 +172,105 @@ describe('面试邀请 · 正式静态版与独立 IndexedDB', () => {
     assert.deepEqual(errors, []);
   });
 
+  it('粘贴时只保留可核对的文字和链接，逐封确认、读取、复制与删除', async t => {
+    const { page, context, errors } = await board.newPage({ width: 390, height: 844 });
+    t.after(() => context.close());
+    const requested: string[] = [];
+    await page.route('https://*.example.test/**', route => {
+      requested.push(route.request().url());
+      return route.abort();
+    });
+    await addJob(page);
+    await openOtherProgress(page);
+    const step = editor(page);
+    const supplementButton = button(step, '补充邀请');
+    await step.getByLabel('日期').fill('2031-04-13');
+    await supplementButton.click();
+    const draft = step.locator('.zj-invitation-editor');
+    await expectFocus(draft.getByLabel('形式'));
+    await page.keyboard.press('Shift+Tab');
+    await expectFocus(button(draft, '返回进展'));
+    await page.keyboard.press('Tab');
+    await expectFocus(draft.getByLabel('形式'));
+    await page.keyboard.press('Escape');
+    await expectFocus(supplementButton);
+    assert.equal(await step.getByLabel('日期').inputValue(), '2031-04-13');
+    await supplementButton.click();
+    await draft.locator('summary').click();
+    await draft.getByLabel('主题').fill('首次通知');
+    await draft.getByLabel('发送时间').fill('2031-04-01T10:00+08:00');
+    const consent = draft.getByLabel(/同意将这封信保存在当前浏览器/);
+    await consent.check();
+    const text = draft.getByLabel('完整正文', { exact: true });
+    await text.evaluate(el => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/html',
+        '<p>第一段</p><p>请阅读<a href="https://help.example.test/info">说明</a></p>' +
+        '<img src="https://assets.example.test/pixel" alt="会议须知"><script>弹窗()</script>');
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    });
+    assert.equal(await consent.isChecked(), false);
+    const body = await text.inputValue();
+    assert.ok(body.startsWith('第一段\n请阅读说明'));
+    assert.ok(body.includes('会议须知') && body.includes('https://help.example.test/info'));
+    assert.doesNotMatch(body, /弹窗|assets|<img|<a /);
+    await consent.check();
+    await button(draft, '返回进展').click();
+    assert.deepEqual((await readBoard(page)).messages, []);
+    await saveStep(page, '登记');
+    const first = await readBoard(page);
+    assert.equal(first.messages[0]?.message.text, body);
+
+    const mail = card(page).locator('.zj-invitation-btn');
+    await mail.click();
+    const popup = invitation(page);
+    await button(popup, '更正邀请').click();
+    await popup.locator('summary').click();
+    assert.equal(await popup.getByLabel('完整正文', { exact: true }).inputValue(), '');
+    await popup.getByLabel('主题').fill('补充通知');
+    await popup.getByLabel('发送时间').fill('2031-04-01T04:00Z');
+    await popup.getByLabel('完整正文', { exact: true }).fill('请提前十分钟到场。');
+    await popup.getByLabel(/同意将这封信保存在当前浏览器/).check();
+    await button(popup, '保存邀请').click();
+    await popup.waitFor({ state: 'hidden' });
+    const second = await readBoard(page);
+    assert.equal(second.messages.length, 2);
+    assert.equal(second.job.version, first.job.version + 1);
+    const latest = second.messages.find(row => row.message.subject === '补充通知');
+    assert.equal(latest?.version, second.job.version);
+    assert.notEqual(latest?.message.eventId, first.messages[0]!.message.eventId);
+    await mail.click();
+    const copies = popup.locator('details');
+    await copies.first().waitFor();
+    assert.deepEqual(await copies.locator('summary').allTextContents(), ['补充通知', '首次通知']);
+    assert.deepEqual(await copies.evaluateAll(items => items.map(el => el.hasAttribute('open'))), [true, false]);
+    assert.equal(await copies.last().locator('.zj-invitation-text').textContent(), body);
+    assert.equal(await popup.locator('a, img, iframe, script').count(), 0);
+    assert.equal(await button(popup, '进入面试').count(), 0);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+    await button(copies.first(), '复制原文').click();
+    await popup.getByText('复制失败，请选中文字手动复制。').waitFor();
+    page.once('dialog', confirm => confirm.accept());
+    await button(copies.first(), '删除这封').click();
+    await popup.waitFor({ state: 'hidden' });
+    await expectFocus(mail);
+    const remaining = await readBoard(page);
+    assert.deepEqual(remaining.messages, first.messages);
+    assert.equal(remaining.job.version, second.job.version + 1);
+    await mail.click();
+    page.once('dialog', confirm => confirm.accept());
+    await button(popup, '删除这封').click();
+    await popup.waitFor({ state: 'hidden' });
+    assert.equal(await mail.count(), 0);
+    await expectFocus(card(page).locator('.zj-step-btn'));
+    const empty = await readBoard(page);
+    assert.deepEqual(empty.messages, []);
+    assert.deepEqual(empty.details, []);
+    assert.equal(empty.job.version, remaining.job.version + 1);
+    assert.deepEqual(requested, []);
+    assert.deepEqual(errors, []);
+  });
+
   for (const width of [320, 1440]) {
     it(`${width}px 手动改期与邀请只提交一次，原文只读，删除分别确认并归焦`, async t => {
       const { page, context, errors } = await board.newPage({ width, height: 820 });

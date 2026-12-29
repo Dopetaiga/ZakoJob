@@ -128,6 +128,7 @@ export function createStepInvitation(
     },
     sync(interview: boolean, time: ReturnType<typeof stepTimeToDeadline>) {
       section.hidden = !interview;
+      if (!interview && (supplement.disabled || retry.disabled)) exit();
       changedTime = !!target && !sameInterviewTime(stepTimeToDeadline(target.scheduledAt), time);
       update();
     },
