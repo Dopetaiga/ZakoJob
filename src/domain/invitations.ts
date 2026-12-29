@@ -1,6 +1,15 @@
 /** 私有场次资料独立于 Job、流程节点和可导出的偏好。 */
 import type { FlowNodeId, JobId } from './types.ts';
 
+export {
+  classifyInvitationLink, getInvitationEntry, isMeetingUrl, sameInterviewTime,
+} from './invitation-entry.ts';
+export {
+  invitationMessageBytes, MAX_INVITATION_MESSAGE_BYTES, normalizeInvitationMessage,
+} from './invitation-message.ts';
+export { isInvitationEventId, validateInvitationInput } from './invitation-input.ts';
+export { possibleRepeatedInterview } from './invitation-detail.ts';
+
 export interface InvitationTarget {
   jobId: JobId;
   nodeId: FlowNodeId;
@@ -80,6 +89,8 @@ export interface InvitationEvent extends InvitationTarget {
   fields: InvitationPartStatus;
   message: InvitationPartStatus;
   fingerprint?: string;
+  /** 同一场次换标识重发时只比对摘要，写入无需读取已有原文。 */
+  messageFingerprint?: string;
 }
 
 /** 仅从已验证的服务端上下文传入，凭据不出现在邀请命令或回执中。 */
