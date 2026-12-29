@@ -279,6 +279,9 @@ export function logInterviewStep(
   input: LogInterviewStepInput = {},
   options?: JobActionOptions,
 ): JobActionResult {
+  if ('passedBy' in input || 'status' in input) {
+    return fail({ reason: 'invalidInput', message: '新增面试不能指定状态或晋级依据。' });
+  }
   if (input.sameRound !== undefined && typeof input.sameRound !== 'boolean') {
     return fail({ reason: 'invalidInput', message: '同轮加试必须是布尔值。' });
   }
@@ -410,6 +413,9 @@ export function updateInterviewStep(
   nodeId: FlowNodeId,
   patch: InterviewStepPatch,
 ): JobActionResult {
+  if ('passedBy' in patch || (patch.status !== undefined && patch.status !== 'pending' && patch.status !== 'done')) {
+    return fail({ reason: 'invalidInput', message: '只能手动更正为待面试或已面。' });
+  }
   if (patch.sameRound !== undefined && typeof patch.sameRound !== 'boolean') {
     return fail({ reason: 'invalidInput', message: '同轮加试必须是布尔值。' });
   }
