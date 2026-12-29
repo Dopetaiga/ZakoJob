@@ -75,6 +75,7 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
   it('上海打开仅链接岗位的海外邀请，重开编辑保留当地时刻，下一场根据历史推算', async (t) => {
     const { page, context, errors } = await createIsolatedPage(undefined, 'Asia/Shanghai');
     t.after(() => context.close());
+    await page.clock.setFixedTime(new Date('2027-03-12T04:00:00Z'));
     const url = 'https://jobs.example.com/roles?id=42';
     const dialog = page.getByRole('dialog');
     await visitPrefill(page, { mode: 'create-job', url });
@@ -86,11 +87,25 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     assert.equal(await dialog.getByLabel('面试轮次').inputValue(), '一面');
     assert.equal(await dialog.getByLabel('时间（可选）').inputValue(), '10:00');
     assert.equal(await dialog.getByLabel('时区').inputValue(), when.timeZone);
+    const preview = dialog.locator('.zj-local-time-preview');
+    assert.equal(await preview.textContent(), '本地时间 2027-03-13 02:00（Asia/Shanghai）');
+    await dialog.getByLabel('时间（可选）').fill('11:30');
+    assert.equal(await preview.textContent(), '本地时间 2027-03-13 03:30（Asia/Shanghai）');
+    await dialog.getByLabel('时区').fill('Asia/Tokyo');
+    assert.equal(await preview.textContent(), '本地时间 2027-03-12 10:30（Asia/Shanghai）');
+    await dialog.getByLabel('时区').fill(when.timeZone);
+    await dialog.getByLabel('时间（可选）').fill(when.time);
     await dialog.getByLabel('面试轮次').selectOption('二面');
     assert.deepEqual(await readApplications(page), original);
     await dialog.getByRole('button', { name: '登记' }).click();
     await dialog.waitFor({ state: 'hidden' });
     await page.reload();
+    const card = page.locator('.zj-desktop-card');
+    const projected = /3月13日 周六 02:00\s+原 2027-03-12 10:00 America\/Los_Angeles/;
+    assert.match(await card.locator('.zj-step-time').innerText(), projected);
+    await card.getByRole('button', { name: /岗位详情/ }).click();
+    assert.match(await page.locator('.zj-detail-history').innerText(), projected);
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /编辑二面/ }).click();
     const [saved] = await readApplications(page);
     assert.equal(saved!.id, original[0]!.id);
@@ -100,12 +115,16 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     }]);
     assert.equal(await dialog.getByLabel('时间（可选）').inputValue(), '10:00');
     assert.equal(await dialog.getByLabel('时区').inputValue(), when.timeZone);
+    assert.equal(await dialog.getByLabel('日期（可选）').inputValue(), when.date);
+    assert.equal(await preview.textContent(), '本地时间 2027-03-13 02:00（Asia/Shanghai）');
     await dialog.getByLabel('日期（可选）').fill('2027-03-15');
+    assert.equal(await preview.textContent(), '本地时间 2027-03-16 01:00（Asia/Shanghai）');
     await dialog.getByRole('button', { name: '保存修改' }).click();
     await dialog.waitFor({ state: 'hidden' });
     await visitPrefill(page, { mode: 'log-step', url, step: { kind: 'interview', date: '2027-04-01' } });
     assert.equal(await dialog.getByLabel('面试轮次').inputValue(), '三面');
     assert.equal(await dialog.getByLabel('时区').isVisible(), false);
+    assert.equal(await preview.isVisible(), false);
     await dialog.getByRole('button', { name: '登记' }).click();
     await dialog.waitFor({ state: 'hidden' });
     await page.reload();
@@ -116,6 +135,138 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
         scheduledAt: { precision: 'date', date: '2027-04-01' } },
     ]);
     assert.equal(updated!.version, 4);
+    assert.deepEqual(errors, []);
+  });
+
+  it('跨区安排在 320px 手机的三个日程视图按本地日期排序，切换浏览器时区不改原记录', async (t) => {
+    const { page, context, errors } = await createIsolatedPage({ width: 320, height: 790 }, 'Asia/Shanghai');
+    t.after(() => context.close());
+    await page.clock.setFixedTime(new Date('2027-03-12T04:00:00Z'));
+    const dialog = page.getByRole('dialog');
+    const job = { company: '跨区测试', position: '工程师' };
+    const source = '原 2027-03-12 10:00 America/Los_Angeles';
+    const checkWidth = async (selector: string) => {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), selector);
+      assert.ok(await page.locator(selector).evaluateAll(elements =>
+        elements.length > 0 && elements.every(el => el.scrollWidth <= el.clientWidth + 1)), selector);
+    };
+    for (const step of [
+      { kind: 'interview', date: '2027-03-12', time: '10:00', timeZone: 'America/Los_Angeles' },
+      { kind: 'assessment', date: '2027-03-13', time: '01:30', timeZone: 'Asia/Shanghai' },
+      { kind: 'written_offer', date: '2027-03-13' },
+    ] as const) {
+      await visitPrefill(page, { mode: 'log-step', ...job, step });
+      if (step.kind === 'interview') {
+        await dialog.getByRole('button', { name: '添加' }).click();
+        await dialog.getByText('本地时间 2027-03-13 02:00（Asia/Shanghai）').waitFor();
+        await checkWidth('.zj-local-time-preview');
+      }
+      await dialog.getByRole('button', { name: '登记' }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      await checkWidth('.zj-mobile-card .zj-step-time');
+    }
+    const saved = await readApplications(page);
+    await page.locator('[data-page="schedule"]').click();
+    assert.deepEqual(await page.locator('.zj-agenda-sub').allTextContents(), ['笔试截止', '待面试', '答复截至']);
+    assert.equal(await page.locator('.zj-agenda-time').nth(1).textContent(), '3月13日 周六 02:00\n' + source);
+    await checkWidth('.zj-agenda-row');
+    await page.locator('[data-schedule-view="calendar"]').click();
+    await page.locator('.zj-cal-cell[data-date="2027-03-13"]').click();
+    assert.deepEqual(await page.locator('.zj-schedule-event-time').allTextContents(), ['01:30', '02:00', '']);
+    assert.equal(await page.locator('.zj-schedule-time-note').textContent(), source);
+    await checkWidth('.zj-schedule-event-btn');
+    await page.locator('[data-schedule-view="timeline"]').click();
+    const day = page.locator('.zj-st-day-cell[data-date="2027-03-13"]');
+    assert.deepEqual(await day.locator('.zj-st-node-title').allTextContents(), ['笔试 / 测评 01:30', '一面 02:00', '书面 Offer']);
+    assert.equal(await day.locator('.zj-schedule-time-note').textContent(), source);
+    await checkWidth('.zj-st-node');
+
+    const west = await browser.newContext({
+      timezoneId: 'America/Los_Angeles', storageState: await context.storageState({ indexedDB: true }),
+    });
+    t.after(() => west.close());
+    const reopened = await west.newPage();
+    await reopened.goto(baseUrl);
+    assert.match(await reopened.locator('.zj-step-time').first().innerText(), /3月12日 周五 10:00$/);
+    assert.deepEqual(await readApplications(reopened), saved);
+    assert.deepEqual(errors, []);
+  });
+
+  it('夏令时跳过或重复的来源时刻在预填和编辑时都提示核对，禁止猜测保存', async (t) => {
+    const { page, context, errors } = await createIsolatedPage(undefined, 'Asia/Shanghai');
+    t.after(() => context.close());
+    const url = 'https://jobs.example.com/role/dst';
+    const dialog = page.getByRole('dialog');
+    const step = { kind: 'interview', date: '2027-03-12', time: '10:00', timeZone: 'America/Los_Angeles' } as const;
+    await visitPrefill(page, { mode: 'log-step', url, step });
+    await dialog.getByRole('button', { name: '添加' }).click();
+    await dialog.getByRole('button', { name: '登记' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    const saved = await readApplications(page);
+    for (const when of [{ date: '2027-03-14', time: '02:30' }, { date: '2027-11-07', time: '01:30' }]) {
+      await visitPrefill(page, { mode: 'log-step', url, step: { ...step, ...when } });
+      for (const action of ['登记', '保存修改']) {
+        if (action === '保存修改') {
+          await page.getByRole('button', { name: /编辑一面/ }).click();
+          await dialog.getByLabel('日期（可选）').fill(when.date);
+          await dialog.getByLabel('时间（可选）').fill(when.time);
+        }
+        assert.match(await dialog.locator('.zj-local-time-preview').innerText(), /夏令时.*不存在或重复/);
+        await dialog.getByRole('button', { name: action }).click();
+        assert.match(await dialog.getByRole('alert').innerText(), /夏令时.*不存在或重复/);
+        assert.deepEqual(await readApplications(page), saved);
+        await dialog.getByRole('button', { name: '取消' }).click();
+      }
+    }
+    assert.deepEqual(errors, []);
+  });
+
+  it('历史时刻无法唯一换算时原样可读，打开编辑不会补写设备时区', async (t) => {
+    const { page, context, errors } = await createIsolatedPage(undefined, 'Asia/Shanghai');
+    t.after(() => context.close());
+    const entries = [
+      { date: '2027-03-12', time: '10:00' },
+      { date: '2027-03-12', time: '11:00', timeZone: 'Mars/Olympus' },
+      { date: '2027-03-14', time: '02:30', timeZone: 'America/Los_Angeles' },
+      { date: '2027-11-07', time: '01:30', timeZone: 'America/Los_Angeles' },
+    ];
+    const job: Job = {
+      id: 'history', version: 5, profile: { company: '历史记录', position: '测试岗' },
+      outcome: null, starred: false,
+      flow: entries.map((when, index) => ({
+        id: 'step-' + index, kind: 'interview', round: '历史面试' + index, status: 'pending',
+        scheduledAt: { precision: 'datetime', ...when },
+      })),
+    };
+    await page.goto(baseUrl);
+    await page.getByRole('button', { name: '添加岗位' }).first().waitFor();
+    // 直接预置旧版本数据，当前登记表单不会生成这些记录。
+    await page.evaluate(record => new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('zakoujob-board');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction('jobs', 'readwrite');
+        tx.objectStore('jobs').put(record);
+        tx.onabort = () => reject(tx.error);
+        tx.oncomplete = () => resolve();
+        db.close();
+      };
+    }), job);
+    await page.reload();
+    const dialog = page.getByRole('dialog');
+    for (const [index, when] of entries.entries()) {
+      const text = await page.locator('.zj-step-time').nth(index).innerText();
+      assert.ok(text.includes(when.time) && text.includes(when.timeZone ?? '时区未注明'));
+      assert.match(text, /请核对/);
+      await page.getByRole('button', { name: new RegExp('编辑历史面试' + index) }).click();
+      assert.equal(await dialog.getByLabel('日期（可选）').inputValue(), when.date);
+      assert.equal(await dialog.getByLabel('时间（可选）').inputValue(), when.time);
+      assert.equal(await dialog.getByLabel('时区').inputValue(), when.timeZone ?? '');
+      assert.match(await dialog.locator('.zj-local-time-preview').innerText(), /IANA 时区|夏令时/);
+      await dialog.getByRole('button', { name: '取消' }).click();
+    }
+    assert.deepEqual(await readApplications(page), [job]);
     assert.deepEqual(errors, []);
   });
 
@@ -137,6 +288,7 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     await dialog.getByRole('alert').waitFor();
     assert.equal((await readApplications(page))[0]!.version, 1);
     await dialog.getByLabel('时区').fill('Asia/Tokyo');
+    assert.equal(await dialog.locator('.zj-local-time-preview').textContent(), '本地时间 2027-01-11 03:30（America/New_York）');
     await dialog.getByRole('button', { name: '登记' }).click();
     await dialog.waitFor({ state: 'hidden' });
     await page.reload();
