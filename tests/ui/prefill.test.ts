@@ -19,6 +19,41 @@ function rawBase64Url(value: string): string {
 }
 
 describe('Agent 邮件预填载荷', () => {
+  it('同轮加试只接受面试布尔标记，预填不能更正、晋级或夹带邀请', () => {
+    const step = { kind: 'interview' } as const;
+    const progress = { mode: 'log-step', jobId: 'job-42', step } as const;
+    for (const sameRound of [true, false]) {
+      const payload = { ...progress, step: { ...step, sameRound } };
+      assert.deepEqual(parsePrefill(encodePrefill(payload)), payload);
+    }
+    const create = { mode: 'create-job', company: '青禾', position: '工程师' };
+    const url = 'https://rooms.example.test/join/private-room';
+    for (const payload of [
+      { ...progress, step: { kind: 'assessment', sameRound: true } },
+      { ...progress, step: { ...step, sameRound: 'true' } },
+      { ...progress, step: { ...step, status: 'done' } },
+      { ...progress, step: { ...step, passedBy: { nodeId: 'x' } } },
+      { ...progress, mode: 'reschedule-step', nodeId: 'x' },
+      { ...progress, invitation: { message: { text: '私密内容' } } },
+      { ...progress, step: { ...step, entryUrl: url } },
+      { ...progress, step: { ...step, roundLabel: url } },
+      { ...create, url },
+      { ...create, jd: '设备要求\n' + url },
+      { ...create, jd: '发件人：虚构\n邮件主题：虚构\n正文' },
+      { ...create, jd: 'AGENT_API_TOKEN=example-private' },
+    ]) {
+      const hash = '#prefill=' + rawBase64Url(JSON.stringify(payload));
+      const replacements: string[] = [];
+      assert.equal(consumePrefillFromLocation(
+        { href: 'https://board.example/' + hash, hash },
+        { replaceState: (_data, _unused, value) => replacements.push(String(value)) },
+      ), null);
+      assert.deepEqual(replacements, ['/']);
+      assert.throws(() => encodePrefill(payload as LogStepPrefill), /^Error: 预填内容未通过校验。$/);
+    }
+    assert.equal(parsePrefillHash('#prefill=' + encodePrefill(progress) + '&prefill=invalid'), null);
+  });
+
   it('编码并解析 Unicode 新建岗位字段', () => {
     const payload: CreateJobPrefill = {
       mode: 'create-job',

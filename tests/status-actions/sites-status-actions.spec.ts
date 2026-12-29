@@ -174,7 +174,7 @@ describe('5.3 正式工作台状态推进（Sites 腿）', () => {
       await stepTitle(cardB, '二面').waitFor({ timeout: 8_000 });
       assert.deepEqual(
         await stepTitles(cardB),
-        ['已投递', '一面 · 已面', '二面 · 待面试'],
+        ['已投递', '一面 · 已通过', '二面 · 待面试'],
         '冲突后重读应可见对端新增的二面，且撤回未自动执行（一面仍在）',
       );
 

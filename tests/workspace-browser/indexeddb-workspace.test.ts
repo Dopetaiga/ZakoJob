@@ -153,7 +153,8 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     await page.reload();
     const [updated] = await readApplications(page);
     assert.deepEqual(updated!.flow, [
-      { ...saved!.flow[0], scheduledAt: { precision: 'datetime', ...when, date: '2027-03-15' } },
+      { ...saved!.flow[0], status: 'done', passedBy: { nodeId: updated!.flow[1]!.id, previousStatus: 'pending' },
+        scheduledAt: { precision: 'datetime', ...when, date: '2027-03-15' } },
       { id: updated!.flow[1]!.id, kind: 'interview', round: '三面', status: 'pending',
         scheduledAt: { precision: 'date', date: '2027-04-01' } },
     ]);

@@ -18,6 +18,7 @@ export type PrefillStepKind =
 export interface PrefillStep {
   kind: PrefillStepKind;
   roundLabel?: string;
+  sameRound?: boolean;
   date?: string;
   time?: string;
   timeZone?: string;
@@ -69,7 +70,22 @@ function readOptionalString(
   const value = source[key];
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || value.length > maxLength) return null;
-  return value.trim();
+  return containsPrivateMaterial(value) ? null : value.trim();
+}
+
+// Reject recognizable meeting links and mail/credential fields even when
+// placed in an otherwise valid JD, posting URL or other free-text field.
+function containsPrivateMaterial(value: string): boolean {
+  let text = value;
+  try {
+    text = decodeURIComponent(value);
+  } catch {
+    // A literal percent sign is valid in a job description.
+  }
+  return /(?:^|\n)\s*(?:from|sent|subject|发件人|邮件主题|原始邮件)\s*[:：]/im.test(text) ||
+    /(?:会议链接|入会地址|面试链接|邮件原文)\s*[:：]/i.test(text) ||
+    /(?:entryUrl|meetingUrl|joinUrl|access_token|agent_api_token|authorization|api_key|mailBody|emailBody)["']?\s*[:=]/i.test(text) ||
+    /https?:\/\/(?:[^\s/]+\.)?(?:(?:meet|meeting|rooms?|zoom|teams)\.|[^\s/]+\/[^\s?#]*(?:\bjoin\b|meetup-join|\bmeeting\b))/i.test(text);
 }
 
 function readPostingUrl(source: Record<string, unknown>): string | undefined | null {
@@ -106,7 +122,7 @@ function encodeBase64Url(value: string): string {
 }
 
 function parseStep(value: unknown): PrefillStep | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, ['kind', 'roundLabel', 'date', 'time', 'timeZone'])) return null;
+  if (!isRecord(value) || !hasOnlyKeys(value, ['kind', 'roundLabel', 'sameRound', 'date', 'time', 'timeZone'])) return null;
   const kind = value.kind;
   if (
     kind !== 'applied' &&
@@ -124,6 +140,8 @@ function parseStep(value: unknown): PrefillStep | null {
   const timeZone = readOptionalString(value, 'timeZone', PREFILL_MAX_SHORT_TEXT_LENGTH);
   if (roundLabel === null || date === null || time === null || timeZone === null) return null;
   if (roundLabel !== undefined && (kind !== 'interview' || !roundLabel)) return null;
+  const sameRound = value.sameRound;
+  if (sameRound !== undefined && (kind !== 'interview' || typeof sameRound !== 'boolean')) return null;
   if (timeZone !== undefined && !time) return null;
   if (time !== undefined && !date) return null;
   if (date !== undefined) {
@@ -138,6 +156,7 @@ function parseStep(value: unknown): PrefillStep | null {
   return {
     kind,
     ...(roundLabel ? { roundLabel } : {}),
+    ...(sameRound !== undefined ? { sameRound } : {}),
     ...(date ? { date } : {}),
     ...(time ? { time } : {}),
     ...(timeZone ? { timeZone } : {}),
@@ -227,8 +246,8 @@ export function removePrefillFromHash(hash: string): string {
 
 /** Read and validate the prefill fragment without changing browser history. */
 export function parsePrefillHash(hash: string): PrefillPayload | null {
-  const part = splitHash(hash).find((item) => item.startsWith('prefill='));
-  if (!part) return null;
+  const [part, duplicate] = splitHash(hash).filter((item) => item.startsWith('prefill='));
+  if (!part || duplicate) return null;
   const encoded = part.slice('prefill='.length);
   try {
     return parsePrefill(decodeURIComponent(encoded));

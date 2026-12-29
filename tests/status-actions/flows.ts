@@ -387,7 +387,7 @@ export async function runStatusJourney(page: Page, company: string): Promise<voi
   await pressAndSettle(page, card.locator('button.zj-card-action-btn', { hasText: /^二面已面$/ }));
   assert.deepEqual(
     await stepTitles(card),
-    ['已投递', '笔试 / 测评 · 已完成', '一面 · 已面', '二面 · 已面'],
+    ['已投递', '笔试 / 测评 · 已完成', '一面 · 已通过', '二面 · 已面'],
     `${label} 回看旧节点后推进必须仍作用于最新二面`,
   );
 
