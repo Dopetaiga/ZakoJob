@@ -1,7 +1,7 @@
 /** 适配器在同一写事务中读取本场资料与回执，提交返回的增量。 */
 import type { Job, JobActionFailure } from '../domain/types.ts';
 import type {
-  InvitationAgent, InvitationCommand, InvitationDetail, InvitationEvent, InvitationTarget, JobCommand,
+  InvitationAgent, InvitationCommand, InvitationDetail, InvitationEvent, InvitationMessage, InvitationTarget, JobCommand,
 } from './contract.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
@@ -87,7 +87,15 @@ function isPrivateCommand(command: InvitationChange['command']): command is Invi
 
 /** JSON 键顺序与事实无关。同步摘要避免 IndexedDB 在等待异步操作时自动提交。 */
 export function invitationFingerprint(command: InvitationChange['command']): string {
-  const serialized = JSON.stringify(command, (_key, value: unknown) => {
+  return digest(command);
+}
+
+function messageFingerprint({ subject, sender, sentAt, text }: InvitationMessage): string {
+  return digest([subject, sender, sentAt && Date.parse(sentAt), text]);
+}
+
+function digest(facts: unknown): string {
+  const serialized = JSON.stringify(facts, (_key, value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
   });
@@ -116,7 +124,7 @@ function reject(message: string): InvitationChangeResult {
 }
 
 function markDeleted(event: InvitationEvent, messageOnly = false): InvitationEvent {
-  const { fingerprint: _fingerprint, ...marker } = event;
+  const { fingerprint: _fingerprint, messageFingerprint: _messageFingerprint, ...marker } = event;
   if (!messageOnly && marker.fields === 'saved') marker.fields = 'deleted';
   if (marker.message === 'saved') marker.message = 'deleted';
   return marker;
@@ -217,6 +225,12 @@ export function applyInvitationChange(change: InvitationChange): InvitationChang
   const source = agent ? 'agent' : 'manual';
   const normalized = input && normalizeInvitation(input, source);
   if (normalized && !normalized.ok) return reject(normalized.message);
+  const message = normalized?.invitation.message;
+  const messageKey = message && messageFingerprint(message);
+  if (agent && messageKey && events.some(event => sameTarget(event, target) &&
+      event.message === 'saved' && event.messageFingerprint === messageKey)) {
+    return reject('来信可能已保存，请核对来源标识。');
+  }
   const result = updateInvitationDetail(target, detail, prior, after, normalized?.invitation, source,
     command.kind === 'update-step' && command.keepEntry === true);
   if (!result.ok) return reject(result.message);
@@ -228,6 +242,7 @@ export function applyInvitationChange(change: InvitationChange): InvitationChang
       fields: input.fields ? 'saved' : 'notSubmitted',
       message: input.message ? 'saved' : 'notSubmitted',
       fingerprint: invitationFingerprint(command),
+      ...(messageKey && { messageFingerprint: messageKey }),
     });
   }
   return { ok: true, job, detail: result.detail, events: updates, withdrawn: false, replay: false };
