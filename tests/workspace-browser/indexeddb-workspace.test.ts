@@ -397,7 +397,9 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       // 1. 正式 / 初始无样例零记录 + MiSans 加载确认
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await page.getByRole('heading', { name: '还没有记录岗位' }).waitFor();
-      assert.equal(await page.locator('.zj-jobs-section .zj-section-count').textContent(), '0 份申请');
+      assert.equal(await page.locator('.zj-jobs-section .zj-section-count').count(), 0);
+      assert.equal(await page.getByRole('button', { name: '添加岗位' }).count(), 1);
+      assert.equal(await page.locator('.zj-section-heading h1').innerText(), '岗位进展');
       assert.equal(await page.locator('.zj-desktop-card').count(), 0);
       const fontReady = await page.evaluate(async () => {
         await document.fonts.ready;
@@ -415,7 +417,9 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       const card = page.locator('.zj-desktop-card').first();
       await card.waitFor();
       await jobDialog.waitFor({ state: 'hidden' });
-      assert.ok(await addJobButton.evaluate(el => el === document.activeElement), '建档后焦点应回到标题旁的添加岗位');
+      assert.ok(await addJobButton.evaluate(el => el === document.activeElement), '建档后焦点应回到筛选旁的添加岗位');
+      assert.equal(await page.locator('.zj-board-controls h1.zj-sr-only').count(), 1);
+      assert.equal(await page.locator('.zj-jobs-section .zj-section-count').count(), 0);
       assert.ok((await card.textContent())?.includes('jobs.example.com/p/42'));
       assert.ok((await card.textContent())?.includes('尚未登记进展'));
 
