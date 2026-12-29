@@ -63,7 +63,7 @@ test('两入口分别验权，配置、身份及来源错误时均无岗位数�
     const response = await post(base, path, discover, { ...headers, Origin: base });
     assert.deepEqual((await response.json()).result.supportedVersions, ['2026-07-28']);
     const list = await post(base, path, { ...discover, method: 'tools/list' }, headers);
-    assert.equal((await list.json()).result.tools.length, 7);
+    assert.equal((await list.json()).result.tools.length, 8);
     for (const name of ['record-outcome', 'remove-latest-step', 'set-star', 'backup', 'preferences']) {
       const denied = await post(base, path, { ...read, params: { name, arguments: {} } }, headers);
       assert.equal((await denied.json()).error.code, -32602);

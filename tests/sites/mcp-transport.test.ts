@@ -48,7 +48,7 @@ test('生产入口在读取请求体和数据库前拒绝未授权及跨源调�
   assert.equal(reads, 0);
 });
 
-test('无状态发现和旧版握手均可列出七项工具，无须厂商名或会话标识', async () => {
+test('无状态发现和旧版握手均可列出八项工具，无须厂商名或会话标识', async () => {
   const discovery = await send({ ...rpc, method: 'server/discover', params: { _meta: meta } },
     { 'MCP-Protocol-Version': version, 'Mcp-Method': 'server/discover' });
   assert.equal(discovery.status, 200);
@@ -75,11 +75,13 @@ test('无状态发现和旧版握手均可列出七项工具，无须厂商名�
   const list = await send({ ...rpc, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-11-25' });
   const { tools } = (await list.json()).result;
   assert.deepEqual(tools.map((tool: { name: string }) => tool.name),
-    ['search_jobs', 'get_job', 'get_schedule', 'create_job', 'update_job', 'record_progress', 'reschedule_step']);
+    ['search_jobs', 'get_job', 'get_schedule', 'create_job', 'update_job', 'record_progress', 'reschedule_step',
+      'get_invitation_status']);
   for (const [index, tool] of tools.entries()) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);
-    assert.equal(tool.annotations.readOnlyHint, index < 3);
+    assert.equal(tool.annotations.readOnlyHint, index < 3 || index === 7);
+    assert.equal('invitation' in tool.inputSchema.properties, index === 5 || index === 6);
   }
   assert.deepEqual(tools[5].inputSchema.required, ['nodeId', 'step']);
   assert.deepEqual(tools[6].inputSchema.required, ['jobId', 'expectedVersion', 'nodeId', 'previous', 'when']);
