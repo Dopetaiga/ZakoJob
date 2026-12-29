@@ -17,9 +17,11 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { Miniflare } from 'miniflare';
 import { build } from 'vite';
+import type { Job } from '../../src/domain/index.ts';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 const FICTIONAL_LOCAL_OWNER_ID = 'fictional-local-owner-001';
+const FICTIONAL_AGENT_TOKEN = 'fictional-local-agent-only';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -104,7 +106,7 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
       compatibilityDate: '2025-05-01',
       d1Databases: { DB: 'zako-sites-browser-db' },
       d1Persist: path.join(tempDir, 'd1'),
-      bindings: { OWNER_USER_ID: FICTIONAL_LOCAL_OWNER_ID },
+      bindings: { OWNER_USER_ID: FICTIONAL_LOCAL_OWNER_ID, AGENT_API_TOKEN: FICTIONAL_AGENT_TOKEN },
     });
 
     proxyServer = http.createServer(async (req, res) => {
@@ -215,6 +217,73 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
     await mf?.dispose();
     if (tempDir) {
       await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('网页与 Agent 交错登记时从 D1 重读轮次，保留人工完成状态和结束结果', async () => {
+    const { context, page, errors } = await createIsolatedPage();
+    // 单独访问 Worker，不经浏览器反代，不附带模拟站主身份。
+    const request = async (route: string, payload?: unknown, httpStatus = 200) => {
+      const response = await mf.dispatchFetch(baseUrl + 'api/agent/' + route, {
+        method: payload ? 'POST' : 'GET',
+        headers: { authorization: 'Bearer ' + FICTIONAL_AGENT_TOKEN, 'content-type': 'application/json' },
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      const result = await response.json() as { status: string; jobs?: Job[]; job?: Job };
+      assert.equal(response.status, httpStatus, JSON.stringify(result));
+      return result;
+    };
+    try {
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.getByRole('button', { name: '添加岗位' }).click();
+      const dialog = page.locator('dialog[open]');
+      await dialog.getByLabel('公司').fill('海松样例');
+      await dialog.getByLabel('职位').fill('工程师');
+      await dialog.getByRole('button', { name: '添加' }).click();
+      const card = page.locator('.zj-desktop-card[aria-label="海松样例"]');
+      await card.waitFor();
+      const created = (await request('jobs')).jobs?.[0];
+      assert.ok(created);
+      const jobId = created.id;
+      const readJob = async () => (await request('jobs/' + jobId)).job!;
+      const scheduledAt = { precision: 'datetime', date: '2027-02-12', time: '10:00', timeZone: 'America/Los_Angeles' };
+      const invite = {
+        kind: 'record_progress', jobId, expectedVersion: created.version, nodeId: 'invite-a',
+        step: { kind: 'interview', round: '二面', scheduledAt },
+      };
+      assert.equal((await request('commands', invite)).status, 'confirmed');
+      assert.equal((await request('commands', invite)).status, 'alreadyRecorded');
+      await card.locator('[data-action="toggle-star"]').click();
+      const conflict = page.locator('.zj-feedback-banner[data-tone="conflict"]');
+      await conflict.getByRole('button', { name: '刷新查看' }).click();
+      await card.locator('.zj-step-title', { hasText: '二面' }).waitFor();
+      await conflict.getByRole('button', { name: '关闭提示' }).click();
+      await card.getByRole('button', { name: '二面已面' }).click();
+      await page.locator('.zj-feedback-banner[data-tone="saved"]').waitFor();
+      const completed = await readJob();
+      assert.equal(completed.version, created.version + 2);
+      assert.equal(completed.starred, false);
+      assert.deepEqual(completed.flow, [{ ...invite.step, id: invite.nodeId, status: 'done' }]);
+
+      const next = {
+        kind: 'record_progress', jobId, expectedVersion: completed.version, nodeId: 'invite-b',
+        step: { kind: 'interview', scheduledAt: { precision: 'date', date: '2027-02-14' } },
+      };
+      await request('commands', next);
+      const latest = await readJob();
+      assert.deepEqual(latest.flow, [...completed.flow, { ...next.step, id: next.nodeId, round: '三面', status: 'pending' }]);
+      await page.reload({ waitUntil: 'networkidle' });
+      await card.getByRole('button', { name: '三面已面' }).waitFor();
+      await card.getByRole('button', { name: /^已挂 ·/ }).click();
+      await card.waitFor({ state: 'detached' });
+      await request('commands', { ...next, expectedVersion: latest.version, nodeId: 'invite-c', step: { kind: 'interview' } }, 409);
+      assert.deepEqual(await readJob(), {
+        ...latest, version: latest.version + 1, outcome: { status: 'closedByEmployer' },
+      });
+      assert.equal(await countJobsInD1(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
     }
   });
 
