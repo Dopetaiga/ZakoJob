@@ -453,7 +453,8 @@ button.zj-job-label:is(:hover, :focus-visible) {
   flex: none;
   width: max-content;
   min-width: 112px;
-  max-width: 194px;
+  /* 平板同列空间较小，前一轮允许换行，给末节点留出固定列宽。 */
+  max-width: min(194px, 22cqi);
   padding-top: var(--marker-space);
   overflow-wrap: anywhere;
   color: var(--zj-status-completed);
@@ -497,6 +498,12 @@ button.zj-job-label:is(:hover, :focus-visible) {
   right: calc(-5px - var(--step-gap, 18px));
   height: 1px;
   background: var(--zj-track);
+}
+
+/* 左缘穿过节点时只留下连接线，避免把「11月」误读成「1月」。 */
+.zj-step.is-clipped-start:not(:focus-within) > * {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .zj-step-dot {
@@ -582,7 +589,13 @@ button.zj-job-label:is(:hover, :focus-visible) {
 
 .zj-mobile-board .zj-timeline {
   --step-gap: 11px;
-  padding-inline: 4px;
+  --track-inset: 4px;
+  padding-inline: var(--track-inset);
+}
+
+/* 邀请轨道需容纳两场完整时间和圆点，窄屏允许时刻在日期下方另起一行。 */
+.zj-mobile-board .zj-timeline:has(.zj-invitation-btn) .zj-step[data-kind="interview"]:not(:only-child) {
+  width: calc((100cqi - 2 * var(--track-inset) - var(--step-gap)) / 2);
 }
 
 .zj-mobile-board .zj-timeline:has(.zj-step:only-child) {
