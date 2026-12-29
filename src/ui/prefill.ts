@@ -83,16 +83,17 @@ function containsPrivateMaterial(value: string): boolean {
     // A literal percent sign is valid in a job description.
   }
   return /(?:^|\n)\s*(?:from|sent|subject|发件人|邮件主题|原始邮件)\s*[:：]/im.test(text) ||
-    /(?:会议链接|入会地址|面试链接|邮件原文)\s*[:：]/i.test(text) ||
+    /(?:(?:会议|入会|面试)(?:链接|入口|地址)|邮件原文)\s*[:：]/i.test(text) ||
     /(?:entryUrl|meetingUrl|joinUrl|access_token|agent_api_token|authorization|api_key|mailBody|emailBody)["']?\s*[:=]/i.test(text) ||
-    /https?:\/\/(?:[^\s/]+\.)?(?:(?:meet|meeting|rooms?|zoom|teams)\.|[^\s/]+\/[^\s?#]*(?:\bjoin\b|meetup-join|\bmeeting\b))/i.test(text);
+    /https?:\/\/(?:[^\s/?#]+\.)?(?:meet|meeting|rooms?|zoom|teams)\./i.test(text) ||
+    /https?:\/\/[^\s/?#]+\/(?:[^\s?#]*\/)?(?:join|meetup-join|meet|meeting|rooms?)(?=[/?#\s]|$)/i.test(text);
 }
 
 function readPostingUrl(source: Record<string, unknown>): string | undefined | null {
   const url = readOptionalString(source, 'url', PREFILL_MAX_URL_LENGTH);
   if (url === undefined || url === '') return undefined;
   const safeUrl = sanitizeHttpUrl(url);
-  if (!safeUrl || safeUrl.length > PREFILL_MAX_URL_LENGTH) return null;
+  if (!safeUrl || safeUrl.length > PREFILL_MAX_URL_LENGTH || containsPrivateMaterial(safeUrl)) return null;
   const parsed = new URL(safeUrl);
   return parsed.username || parsed.password ? null : safeUrl;
 }

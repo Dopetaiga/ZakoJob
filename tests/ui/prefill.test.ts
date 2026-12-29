@@ -38,6 +38,10 @@ describe('Agent 邮件预填载荷', () => {
       { ...progress, step: { ...step, entryUrl: url } },
       { ...progress, step: { ...step, roundLabel: url } },
       { ...create, url },
+      { ...create, url: 'https://video.example.test/room/demo' },
+      { ...create, url: 'https://video.example.test/app/meet/demo' },
+      { ...create, url: 'https://video.example.test/%6deeting/demo' },
+      { ...create, jd: '会议入口：https://video.example.test/example' },
       { ...create, jd: '设备要求\n' + url },
       { ...create, jd: '发件人：虚构\n邮件主题：虚构\n正文' },
       { ...create, jd: 'AGENT_API_TOKEN=example-private' },
@@ -52,6 +56,13 @@ describe('Agent 邮件预填载荷', () => {
       assert.throws(() => encodePrefill(payload as LogStepPrefill), /^Error: 预填内容未通过校验。$/);
     }
     assert.equal(parsePrefillHash('#prefill=' + encodePrefill(progress) + '&prefill=invalid'), null);
+  });
+
+  it('保留招聘站的 join-us 路径和普通岗位描述', () => {
+    const job: CreateJobPrefill = {
+      mode: 'create-job', url: 'https://jobs.example.test/join-us/42', jd: '负责会议平台，50% 远程。',
+    };
+    assert.deepEqual(parsePrefill(encodePrefill(job)), job);
   });
 
   it('编码并解析 Unicode 新建岗位字段', () => {

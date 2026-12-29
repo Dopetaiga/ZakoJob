@@ -287,12 +287,11 @@ export function createStepFormDialog(
 
   const readTime = () => buildDeadlineFromInputs(dateInput.value, clockInput.value, zoneInput.value.trim());
 
-  const updateTimePreview = (): void => {
+  const updateTimePreview = (parsed: ReturnType<typeof readTime>): void => {
     if (hasTimeError) showError('');
     timePreview.hidden = true;
     timePreview.textContent = '';
     if (zoneField.hidden || !dateInput.value) return;
-    const parsed = readTime();
     if (!parsed.ok) {
       timePreview.textContent = parsed.error;
     } else if (parsed.value?.precision === 'datetime') {
@@ -326,12 +325,10 @@ export function createStepFormDialog(
     assessmentStatusField.hidden = mode !== 'edit' || !boundEditable || !isAssessment;
     timeGroup.hidden = !hasTime;
     zoneField.hidden = !hasTime || !clockInput.value;
-    updateTimePreview();
+    const parsed = readTime();
+    updateTimePreview(parsed);
     timeClearRow.hidden = !hasTime;
-    if (invitation) {
-      const parsed = readTime();
-      invitation.sync(isInterview && editableForm, parsed.ok ? parsed.value : undefined);
-    }
+    invitation?.sync(isInterview && editableForm, parsed.ok ? parsed.value : undefined);
     submitBtn.hidden = !editableForm;
     withdrawBtn.hidden =
       mode !== 'edit' || !boundIsLatest || !dialogOptions?.onRemoveLatestStep;
