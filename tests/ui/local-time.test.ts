@@ -1,12 +1,30 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildDeadlineFromInputs, formatTimeValue, getDisplayTime } from '../../src/ui/format.ts';
+import {
+  buildDeadlineFromInputs, deriveUpcomingAgenda, formatTimeValue,
+  getDisplayTime, getLocalTimeZone, getStepTimeDisplay,
+} from '../../src/ui/format.ts';
 
 const invitation = {
   precision: 'datetime', date: '2027-03-12', time: '10:00', timeZone: 'America/Los_Angeles',
 } as const;
 
 describe('工作台本地时间', () => {
+  it('岗位卡与近期安排共用首行时间和次行来源的文本，纯日期不附注释', () => {
+    const timeZone = getLocalTimeZone() === invitation.timeZone ? 'Asia/Shanghai' : invitation.timeZone;
+    const scheduledAt = { ...invitation, timeZone };
+    const step = { id: 'i', kind: 'interview', status: 'pending', roundLabel: '二面', scheduledAt } as const;
+    const [agenda] = deriveUpcomingAgenda([{
+      id: 'j', company: '示例', position: '测试', version: 1, result: null, starred: false, steps: [step],
+    }]);
+    const text = getStepTimeDisplay(step)!.text;
+    assert.equal(agenda!.timeText, text);
+    const [local, ...notes] = text.split('\n');
+    assert.match(local!, /\d{2}:\d{2}$/);
+    assert.deepEqual(notes, ['原 2027-03-12 10:00 ' + timeZone]);
+    assert.doesNotMatch(formatTimeValue({ precision: 'date', date: invitation.date }), /\n/);
+  });
+
   it('仅转换显示值，跨日时附来源，同区不重复说明，保留样稿标签', () => {
     const local = getDisplayTime(invitation, 'Asia/Shanghai');
     assert.equal(local.date, '2027-03-13');
