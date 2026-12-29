@@ -9,7 +9,7 @@
 
 import { newId, type IdFactory } from './ids.ts';
 import { validateDeadline } from './deadline.ts';
-import { inferNextInterviewRound } from './derive.ts';
+import { inferNextInterviewRound, isFollowingUp } from './derive.ts';
 import type {
   ApplicationOutcome,
   AssessmentNode,
@@ -42,6 +42,7 @@ export interface LogAssessmentStepInput {
 export interface LogInterviewStepInput {
   /** 省略时根据现有流程推算，保存后不随其他节点变化。 */
   round?: string;
+  sameRound?: boolean;
   scheduledAt?: Deadline;
 }
 
@@ -58,6 +59,8 @@ export interface AssessmentStepPatch {
 /** 面试补丁：轮次名称、状态与安排时间可分别更正，未提供的字段不变。 */
 export interface InterviewStepPatch {
   round?: string;
+  sameRound?: boolean;
+  /** 仅显式更正状态时提供，含把「已通过」改回「已面」的 done。 */
   status?: InterviewStatus;
   scheduledAt?: Deadline | null;
 }
@@ -186,6 +189,27 @@ export function setJobStar(
   return { ok: true, job: next };
 }
 
+/** 只在通过版本和节点校验的岗位副本上改动紧邻的上一场面试。 */
+function markPreviousInterviewPassed(job: Job, nodeId: FlowNodeId): void {
+  for (let i = job.flow.length - 1; i >= 0; i--) {
+    const previous = job.flow[i];
+    if (previous.kind !== 'interview') continue;
+    previous.passedBy = { nodeId, previousStatus: previous.status };
+    previous.status = 'done';
+    return;
+  }
+}
+
+/** 仅撤销本场产生且尚未被人工更正的推断，不重算历史。 */
+function restorePreviousInterview(job: Job, nodeId: FlowNodeId): void {
+  for (const previous of job.flow) {
+    if (previous.kind !== 'interview' || previous.passedBy?.nodeId !== nodeId) continue;
+    previous.status = previous.passedBy.previousStatus;
+    delete previous.passedBy;
+    return;
+  }
+}
+
 function appendStep(
   job: Job,
   expectedVersion: number,
@@ -200,7 +224,10 @@ function appendStep(
   }
 
   const next = cloneJob(job);
-  next.flow = [...next.flow, node];
+  if (node.kind === 'interview' && !node.sameRound && isFollowingUp(job)) {
+    markPreviousInterviewPassed(next, node.id);
+  }
+  next.flow.push(node);
   next.version = job.version + 1;
   return { ok: true, job: next };
 }
@@ -252,6 +279,9 @@ export function logInterviewStep(
   input: LogInterviewStepInput = {},
   options?: JobActionOptions,
 ): JobActionResult {
+  if (input.sameRound !== undefined && typeof input.sameRound !== 'boolean') {
+    return fail({ reason: 'invalidInput', message: '同轮加试必须是布尔值。' });
+  }
   const round = input.round === undefined ? inferNextInterviewRound(job.flow) : input.round.trim();
   if (!round) {
     return fail({ reason: 'invalidInput', message: '面试轮次名称不能为空。' });
@@ -266,6 +296,7 @@ export function logInterviewStep(
     id: nextId(options, 'node'),
     round,
     status: 'pending',
+    ...(input.sameRound ? { sameRound: true } : {}),
     ...(input.scheduledAt ? { scheduledAt: input.scheduledAt } : {}),
   });
 }
@@ -379,6 +410,9 @@ export function updateInterviewStep(
   nodeId: FlowNodeId,
   patch: InterviewStepPatch,
 ): JobActionResult {
+  if (patch.sameRound !== undefined && typeof patch.sameRound !== 'boolean') {
+    return fail({ reason: 'invalidInput', message: '同轮加试必须是布尔值。' });
+  }
   if (patch.round !== undefined && !patch.round.trim()) {
     return fail({ reason: 'invalidInput', message: '面试轮次名称不能为空。' });
   }
@@ -389,7 +423,7 @@ export function updateInterviewStep(
     return fail(invalid);
   }
 
-  return applyStepPatch<InterviewNode>(
+  const result = applyStepPatch<InterviewNode>(
     job,
     expectedVersion,
     nodeId,
@@ -401,6 +435,11 @@ export function updateInterviewStep(
       }
       if (patch.status !== undefined) {
         next.status = patch.status;
+        delete next.passedBy;
+      }
+      if (patch.sameRound !== undefined) {
+        if (patch.sameRound) next.sameRound = true;
+        else delete next.sameRound;
       }
       if (patch.scheduledAt === null) {
         delete next.scheduledAt;
@@ -410,6 +449,8 @@ export function updateInterviewStep(
       return next;
     },
   );
+  if (result.ok && patch.sameRound) restorePreviousInterview(result.job, nodeId);
+  return result;
 }
 
 /** 更正书面 Offer 的答复期限：补填日期、补时刻或清除。 */
@@ -468,6 +509,7 @@ export function removeLatestStep(
 
   const next = cloneJob(job);
   next.flow = next.flow.slice(0, -1);
+  if (last.kind === 'interview') restorePreviousInterview(next, last.id);
   next.version = job.version + 1;
   return { ok: true, job: next };
 }
