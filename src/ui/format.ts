@@ -5,7 +5,7 @@ import {
   type BoardModulePlacement,
   type BoardPreferences,
 } from '../data/contract.ts';
-import { inferNextInterviewRound as inferDomainRound, validateDeadline, type Deadline } from '../domain/index.ts';
+import { inferNextInterviewRound as inferDomainRound, projectDeadline, validateDeadline, type Deadline } from '../domain/index.ts';
 import { cardStepToFlowNode } from './schedule-events.ts';
 import type {
   AgendaItem,
@@ -265,45 +265,45 @@ function formatCalendarDateText(dateStr: string): string {
   return weekday ? `${dateText} ${weekday}` : dateText;
 }
 
-/**
- * Formats a StepTimeValue while preserving exact calendar date and datetime precision.
- */
-export function formatTimeValue(time?: StepTimeValue): string {
-  if (!time) return '';
-  if (time.label?.trim()) return time.label.trim();
-  const dateText = formatCalendarDateText(time.date);
-  if (time.precision === 'date') {
-    return dateText;
+interface DisplayTime {
+  date: string;
+  time?: string;
+  note?: string;
+  sortKey: number;
+}
+
+/** 只为界面换算。无法确定瞬间的记录按原日期排在当天明确的时刻之后。 */
+export function getDisplayTime(value: StepTimeValue, displayZone = getLocalTimeZone()): DisplayTime {
+  const { date, time, timeZone } = value;
+  if (value.precision === 'datetime' && time && timeZone && displayZone) {
+    const local = projectDeadline({ precision: 'datetime', date, time, timeZone }, displayZone);
+    if (local) {
+      return {
+        date: local.date, time: local.time, sortKey: local.epochMs,
+        note: timeZone === displayZone ? undefined : `原 ${date} ${time} ${timeZone}`,
+      };
+    }
   }
-  const clock = time.time?.trim() ?? '';
-  if (!clock) return dateText;
-  const localTz = getLocalTimeZone();
-  const tzSuffix =
-    time.timeZone && localTz && time.timeZone !== localTz
-      ? ` (${time.timeZone})`
-      : '';
-  return `${dateText} ${clock}${tzSuffix}`.trim();
+  const endOfDay = new Date(`${date}T23:59:59`).getTime();
+  const sortKey = Number.isFinite(endOfDay) ? endOfDay : Number.MAX_SAFE_INTEGER;
+  if (value.precision === 'date' || !time) return { date, sortKey };
+  const note = timeZone ? `${timeZone} · 未换算，请核对` : '时区未注明，请核对';
+  return { date, time, note, sortKey };
+}
+
+function formatDisplayTime(value: StepTimeValue, display: DisplayTime): string {
+  if (value.label?.trim()) return value.label.trim();
+  const date = formatCalendarDateText(display.date);
+  if (!display.time) return date;
+  return [`${date} ${display.time}`, display.note].filter(Boolean).join('\n');
+}
+
+export function formatTimeValue(time?: StepTimeValue): string {
+  return time ? formatDisplayTime(time, getDisplayTime(time)) : '';
 }
 
 export function parseTimeSortKey(time: StepTimeValue): number {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(time.date.trim());
-  if (!match) return Number.MAX_SAFE_INTEGER;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (time.precision === 'date' || !time.time) {
-    return new Date(year, month - 1, day, 23, 59, 59).getTime();
-  }
-  const clockMatch = /^(\d{2}):(\d{2})$/.exec(time.time.trim());
-  if (!clockMatch) return new Date(year, month - 1, day, 23, 59, 59).getTime();
-  return new Date(
-    year,
-    month - 1,
-    day,
-    Number(clockMatch[1]),
-    Number(clockMatch[2]),
-    0,
-  ).getTime();
+  return getDisplayTime(time).sortKey;
 }
 
 export function splitStepTimeForInput(time?: StepTimeValue): {
@@ -346,6 +346,9 @@ export function buildDeadlineFromInputs(
   const validationError = validateDeadline(candidate);
   if (validationError) {
     return { ok: false, error: validationError };
+  }
+  if (candidate.precision === 'datetime' && !projectDeadline(candidate, 'UTC')) {
+    return { ok: false, error: '此时刻可能因夏令时切换而不存在或重复。请核对来源日期、时间和时区。' };
   }
   return { ok: true, value: candidate };
 }
@@ -634,6 +637,7 @@ export function hasMetadata(job: JobCardData): boolean {
  */
 export function deriveUpcomingAgenda(jobs: readonly JobCardData[]): AgendaItem[] {
   const items: AgendaItem[] = [];
+  const displayZone = getLocalTimeZone();
 
   for (const job of jobs) {
     if (job.result !== null) continue;
@@ -645,8 +649,7 @@ export function deriveUpcomingAgenda(jobs: readonly JobCardData[]): AgendaItem[]
         step.status === 'pending' &&
         step.scheduledAt
       ) {
-        const timeText = formatTimeValue(step.scheduledAt);
-        if (!timeText) continue;
+        const display = getDisplayTime(step.scheduledAt, displayZone);
         items.push({
           jobId: job.id,
           stepId: step.id,
@@ -655,16 +658,15 @@ export function deriveUpcomingAgenda(jobs: readonly JobCardData[]): AgendaItem[]
           title: `${jobName} · ${step.roundLabel.trim() || '面试'}`,
           subtitle: '待面试',
           time: step.scheduledAt,
-          timeText,
-          sortKey: parseTimeSortKey(step.scheduledAt),
+          timeText: formatDisplayTime(step.scheduledAt, display),
+          sortKey: display.sortKey,
         });
       } else if (
         step.kind === 'assessment' &&
         !step.completed &&
         step.deadline
       ) {
-        const timeText = formatTimeValue(step.deadline);
-        if (!timeText) continue;
+        const display = getDisplayTime(step.deadline, displayZone);
         items.push({
           jobId: job.id,
           stepId: step.id,
@@ -673,12 +675,11 @@ export function deriveUpcomingAgenda(jobs: readonly JobCardData[]): AgendaItem[]
           title: `${jobName} · 笔试 / 测评`,
           subtitle: '笔试截止',
           time: step.deadline,
-          timeText,
-          sortKey: parseTimeSortKey(step.deadline),
+          timeText: formatDisplayTime(step.deadline, display),
+          sortKey: display.sortKey,
         });
       } else if (step.kind === 'written_offer' && step.deadline) {
-        const timeText = formatTimeValue(step.deadline);
-        if (!timeText) continue;
+        const display = getDisplayTime(step.deadline, displayZone);
         items.push({
           jobId: job.id,
           stepId: step.id,
@@ -687,8 +688,8 @@ export function deriveUpcomingAgenda(jobs: readonly JobCardData[]): AgendaItem[]
           title: `${jobName} · 书面 Offer`,
           subtitle: '答复截至',
           time: step.deadline,
-          timeText,
-          sortKey: parseTimeSortKey(step.deadline),
+          timeText: formatDisplayTime(step.deadline, display),
+          sortKey: display.sortKey,
         });
       }
     }

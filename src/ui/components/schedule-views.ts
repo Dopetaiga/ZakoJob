@@ -1,5 +1,5 @@
 import { captureFocusKey, restoreFocusKey } from '../focus.ts';
-import { getJobDisplayName, getLatestStep, getResultLabel, sortJobsByStar } from '../format.ts';
+import { getDisplayTime, getJobDisplayName, getLatestStep, getLocalTimeZone, getResultLabel, sortJobsByStar } from '../format.ts';
 import { createIcon } from '../icons.ts';
 import { listScheduleEvents, type ScheduleEvent } from '../schedule-events.ts';
 import type { JobCardData } from '../types.ts';
@@ -68,13 +68,26 @@ function formatShortDate(dateKey: string): string {
   return `${Number(match[2])}/${Number(match[3])}`;
 }
 
-function sortEventsForDay(events: readonly ScheduleEvent[]): ScheduleEvent[] {
-  return [...events].sort((a, b) => {
-    if (a.time && b.time) return a.time.localeCompare(b.time);
-    if (a.time && !b.time) return -1;
-    if (!a.time && b.time) return 1;
-    return 0;
+type DisplayEvent = Omit<ScheduleEvent, 'timeZone'> & ReturnType<typeof getDisplayTime>;
+
+function listDisplayEvents(jobs: readonly JobCardData[], activeOnly = false): DisplayEvent[] {
+  const zone = getLocalTimeZone();
+  return listScheduleEvents(jobs, { activeOnly }).map(({ date, time, timeZone, ...event }) => {
+    const display = getDisplayTime({ precision: time ? 'datetime' : 'date', date, time, timeZone }, zone);
+    return { ...event, ...display };
   });
+}
+
+function sortEventsForDay(events: readonly DisplayEvent[]): DisplayEvent[] {
+  return [...events].sort((a, b) => a.sortKey - b.sortKey);
+}
+
+function appendTimeNote(parent: HTMLElement, event: DisplayEvent): void {
+  if (!event.note) return;
+  const note = document.createElement('span');
+  note.className = 'zj-schedule-time-note';
+  note.textContent = event.note;
+  parent.append(note);
 }
 
 function getEventKindTone(event: ScheduleEvent): 'interview' | 'deadline' {
@@ -115,8 +128,8 @@ export function createCalendarView(
   if (placement === 'sidebar') root.classList.add('is-sidebar');
   root.setAttribute('aria-label', '岗位月历');
 
-  const activeEvents = listScheduleEvents(jobs).filter((ev) => ev.active);
-  const eventsByDate = new Map<string, ScheduleEvent[]>();
+  const activeEvents = listDisplayEvents(jobs, true);
+  const eventsByDate = new Map<string, DisplayEvent[]>();
   for (const ev of activeEvents) {
     const list = eventsByDate.get(ev.date) ?? [];
     list.push(ev);
@@ -366,6 +379,7 @@ export function createCalendarView(
           position.textContent = ev.position.trim();
           main.append(position);
         }
+        appendTimeNote(main, ev);
         const kindEl = document.createElement('span');
         kindEl.className = 'zj-schedule-event-kind';
         kindEl.textContent = formatCalendarEventSummary(ev);
@@ -414,8 +428,8 @@ export function createScheduleTimelineView(
   root.className = 'zj-schedule-timeline-view';
   root.setAttribute('aria-label', '跨岗位时间线');
 
-  const allEvents = listScheduleEvents(jobs);
-  const eventsByJobAndDate = new Map<string, Map<string, ScheduleEvent[]>>();
+  const allEvents = listDisplayEvents(jobs);
+  const eventsByJobAndDate = new Map<string, Map<string, DisplayEvent[]>>();
   for (const ev of allEvents) {
     let byDate = eventsByJobAndDate.get(ev.jobId);
     if (!byDate) {
@@ -693,6 +707,7 @@ export function createScheduleTimelineView(
                 : ev.status;
 
               nodeBtn.append(titleSpan, metaSpan);
+              appendTimeNote(nodeBtn, ev);
               nodeBtn.addEventListener('click', () => {
                 onSelect(ev.jobId, ev.stepId);
               });
