@@ -40,12 +40,16 @@ export async function readInvitationPolicy(db: D1Database): Promise<StoredInvita
   return row && { ...row, allowFields: !!row.allowFields, allowMessage: !!row.allowMessage };
 }
 
+/** 默认每次命中一行。整场清理按读取的回执数和消息数逐项断言。 */
+type Write = D1PreparedStatement | [statement: D1PreparedStatement, expectedRows: number];
+
 /** D1 条件写入零行本身不会中止 batch。紧随每条条件语句检查影响行数，约束失败回滚整批。 */
-export async function commitWrites(db: D1Database, writes: D1PreparedStatement[]): Promise<boolean> {
-  if (writes.length === 1) return (await writes[0].run()).meta.changes === 1;
-  const checked = writes.flatMap(write => [
-    write, db.prepare('INSERT INTO invitation_write_checks (affected) VALUES (changes())'),
-  ]);
+export async function commitWrites(db: D1Database, writes: Write[]): Promise<boolean> {
+  if (writes.length === 1 && !Array.isArray(writes[0])) return (await writes[0].run()).meta.changes === 1;
+  const checked = writes.flatMap(write => {
+    const [statement, expected] = Array.isArray(write) ? write : [write, 1];
+    return [statement, db.prepare('INSERT INTO invitation_write_checks (affected) VALUES (changes() = ?)').bind(expected)];
+  });
   try {
     await db.batch([...checked, db.prepare('DELETE FROM invitation_write_checks')]);
     return true;
@@ -119,9 +123,10 @@ export function agentWriteGuard(db: D1Database, options?: AgentWriteOptions) {
   };
   const { command, confirmation, bindingId, policyVersion } = options;
   const invitation = command && 'invitation' in command ? command.invitation : undefined;
+  const needsFields = invitation?.fields || (command?.kind === 'update-step' && command.keepEntry);
   const condition = `EXISTS (SELECT 1 FROM invitation_policy
     WHERE binding_id = ? AND version = ? AND mode = ?
-    ${invitation?.fields ? 'AND allow_fields = 1' : ''}
+    ${needsFields ? 'AND allow_fields = 1' : ''}
     ${invitation?.message ? 'AND allow_message = 1' : ''})`;
   return {
     condition,
@@ -202,23 +207,12 @@ async function readInvitationForChange(db: D1Database, jobId: string, nodeId: st
   return { detail, events, withdrawn: removed.results.length > 0 };
 }
 
-/** 新事件只能插入。删除时只允许改写当前目标的原有回执，不能接管并发提交的事件键。 */
-function writeReceipt(db: D1Database, event: InvitationEvent, deleting: boolean) {
-  const { eventId, jobId, nodeId } = event;
-  return deleting
-    ? db.prepare('UPDATE invitation_events SET receipt = ? WHERE event_id = ? AND job_id = ? AND node_id = ?')
-      .bind(JSON.stringify(event), eventId, jobId, nodeId)
-    : db.prepare(`INSERT INTO invitation_events (receipt, event_id, job_id, node_id)
-        VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING`)
-      .bind(JSON.stringify(event), eventId, jobId, nodeId);
-}
-
 /** 调用方把这里返回的每条语句与岗位条件更新放入同一次 commitWrites。 */
 export async function prepareInvitationWrites(
   db: D1Database, change: Pick<InvitationChange, 'previous' | 'job' | 'command'>, agent?: AgentWriteOptions,
 ) {
   const { command, job } = change;
-  const writes: D1PreparedStatement[] = [];
+  const writes: Write[] = [];
   const unchanged = { ok: true as const, job, writes, replay: false };
   if (!('nodeId' in command) && command.kind !== 'remove-latest-step') return unchanged;
   const { jobId } = command;
@@ -243,9 +237,19 @@ export async function prepareInvitationWrites(
   } else if (!detail && stored.detail) {
     writes.push(db.prepare('DELETE FROM invitations WHERE job_id = ? AND node_id = ?').bind(jobId, nodeId));
   }
-  for (const event of events) {
-    const receipt = agent?.fingerprint && input ? { ...event, fingerprint: agent.fingerprint } : event;
-    writes.push(writeReceipt(db, receipt, !input));
+  if (input) {
+    // 新事件只能插入，不能接管并发提交的事件键。
+    const event = events[0];
+    const receipt = agent?.fingerprint ? { ...event, fingerprint: agent.fingerprint } : event;
+    writes.push(db.prepare(`INSERT INTO invitation_events (receipt, event_id, job_id, node_id)
+      VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING`)
+      .bind(JSON.stringify(receipt), event.eventId, jobId, nodeId));
+  } else if (events.length) {
+    // 一次写入该场的全部删除标记，避免按原信数量增加 batch 语句。
+    writes.push([db.prepare(`UPDATE invitation_events SET receipt = marker.value
+      FROM json_each(?) AS marker WHERE job_id = ? AND node_id = ?
+        AND event_id = json_extract(marker.value, '$.eventId')`)
+      .bind(JSON.stringify(events), jobId, nodeId), events.length]);
   }
   if (input?.message) {
     const message = detail?.messages.find(m => m.eventId === input.eventId);
@@ -253,12 +257,12 @@ export async function prepareInvitationWrites(
     writes.push(db.prepare(`INSERT INTO invitation_messages (event_id, job_id, node_id, message)
       VALUES (?, ?, ?, ?)`).bind(message.eventId, jobId, nodeId, JSON.stringify(message)));
   }
-  if (stored.detail && (!detail || command.kind === 'delete-message')) {
-    for (const { eventId } of stored.detail.messages) {
-      if (detail && command.kind === 'delete-message' && eventId !== command.eventId) continue;
-      writes.push(db.prepare('DELETE FROM invitation_messages WHERE job_id = ? AND node_id = ? AND event_id = ?')
-        .bind(jobId, nodeId, eventId));
-    }
+  if (command.kind === 'delete-message') {
+    writes.push(db.prepare('DELETE FROM invitation_messages WHERE job_id = ? AND node_id = ? AND event_id = ?')
+      .bind(jobId, nodeId, command.eventId));
+  } else if (!detail && stored.detail?.messages.length) {
+    writes.push([db.prepare('DELETE FROM invitation_messages WHERE job_id = ? AND node_id = ?')
+      .bind(jobId, nodeId), stored.detail.messages.length]);
   }
   return { ...unchanged, job: result.job };
 }

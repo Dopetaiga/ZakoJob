@@ -56,7 +56,13 @@ const api: HarnessApi = {
   },
 
   async verifyV1(databaseName) {
-    const backup = await verifyReopenedBackup(await openStore(databaseName));
+    const store = await openStore(databaseName);
+    const states = await store.listInvitationStates!();
+    const detail = await store.getInvitation!('qa-v1-2', 'first');
+    if (!states.ok || states.value.length || !detail.ok || detail.value !== null) {
+      throw new Error('v1 备份恢复后应能读取空的邀请状态与详情');
+    }
+    const backup = await verifyReopenedBackup(store);
     await verifyRoundCorrections({ openStore: () => openStore(databaseName) });
     return backup;
   },
