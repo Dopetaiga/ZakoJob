@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { CommandOutcome, JobBoardStore, ReadResult } from '../../src/data/contract.ts';
 import { listJobSchedule } from '../../src/domain/index.ts';
-import { createIsolatedDemoStore, resolveScheduleScenario } from '../../src/ui/demo/schedule-scenarios.ts';
+import { createIsolatedDemoStore, resolveScheduleScenario, SCHEDULE_SCENARIOS } from '../../src/ui/demo/schedule-scenarios.ts';
 import { domainJobToCardData } from '../../src/ui/store-bridge.ts';
 import { listScheduleEvents } from '../../src/ui/schedule-events.ts';
 
@@ -28,6 +28,18 @@ async function cloudJob(store: JobBoardStore) {
   assert.ok(job);
   return job;
 }
+
+it('全部日程场景均能按领域命令建档并重读，手动已面与同轮加试不丢失', async () => {
+  for (const scene of SCHEDULE_SCENARIOS) {
+    const jobs = scene.createJobs();
+    const store = createIsolatedDemoStore(jobs, scene.createInvitations?.());
+    const reloaded = await read(store.listJobs());
+    assert.deepEqual(reloaded.map(job => job.flow), jobs.map(job => job.flow), scene.id);
+  }
+  const entries = listJobSchedule(await read(invitations().listJobs()));
+  assert.equal(entries.find(entry => entry.jobId === 'v04-completed')?.status, '已面');
+  assert.equal(entries.filter(entry => entry.jobId === 'v04-pair' && entry.active).length, 2);
+});
 
 it('邀请演示隔离七场资料，原信与入口不进入岗位、列表或备份', async () => {
   const store = invitations();
