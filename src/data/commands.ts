@@ -65,6 +65,10 @@ function checkOptionalDeadline(value: unknown, label: string): string | null {
   if (!isPlainObject(value)) {
     return `${label}必须是期限对象。`;
   }
+  // 时间对象会原样写入岗位。拒绝夹带邀请或其他未声明字段。
+  if (Object.keys(value).some(key => !['precision', 'date', 'time', 'timeZone'].includes(key))) {
+    return `${label}含有不支持的字段。`;
+  }
   const precision = value.precision;
   if (precision !== 'date' && precision !== 'datetime') {
     return `${label} 的 precision 只能是 date 或 datetime。`;
@@ -129,7 +133,7 @@ function checkLogStepPayload(step: unknown): string | null {
       return null;
     }
     default:
-      return `未知的环节种类「${String(step.kind)}」。`;
+      return '未知的环节种类。';
   }
 }
 
@@ -164,7 +168,7 @@ function checkStepPatch(targetKind: unknown, patch: unknown): string | null {
   if (targetKind === 'offer') {
     return checkDeadlinePatch(patch.replyDeadline, '答复期限');
   }
-  return `未知的更正目标环节「${String(targetKind)}」。`;
+  return '未知的更正目标环节。';
 }
 
 /**
@@ -174,7 +178,7 @@ function checkStepPatch(targetKind: unknown, patch: unknown): string | null {
 function validateProfileFields(profile: Record<string, unknown>): string | null {
   const fields = ['company', 'position', 'postingUrl', 'location', 'salary', 'jobDescription'];
   for (const [key, value] of Object.entries(profile)) {
-    if (!fields.includes(key)) return `未知的资料字段 ${key}。`;
+    if (!fields.includes(key)) return '未知的资料字段。';
     if (value !== undefined && typeof value !== 'string') return `资料字段 ${key} 必须是字符串。`;
   }
   return null;
@@ -184,6 +188,7 @@ export function validateJobCommand(command: unknown): string | null {
   if (!isPlainObject(command)) {
     return '命令必须是对象。';
   }
+  if ('passedBy' in command || 'sameRound' in command) return '命令顶层不能指定加试或晋级依据。';
   const kind = command.kind;
   switch (kind) {
     case 'create-job': {
@@ -235,6 +240,9 @@ export function validateJobCommand(command: unknown): string | null {
       if (!isPlainObject(command.payload)) {
         return '更正负载必须是对象。';
       }
+      if ('passedBy' in command.payload || 'sameRound' in command.payload) {
+        return '仅可在面试补丁中更正同轮加试，不能指定晋级依据。';
+      }
       return checkStepPatch(target, patch);
     }
     case 'remove-latest-step': {
@@ -260,7 +268,7 @@ export function validateJobCommand(command: unknown): string | null {
       return checkExpectedVersion(command.expectedVersion);
     }
     default:
-      return `未知的命令种类「${String(kind)}」。`;
+      return '未知的命令种类。';
   }
 }
 
