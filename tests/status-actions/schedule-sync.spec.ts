@@ -57,7 +57,12 @@ async function addJob(
   await dialog.getByLabel('公司').fill(fields.company);
   await dialog.getByLabel('职位').fill(fields.position);
   await dialog.getByRole('button', { name: '添加' }).click();
-  await waitSaved(page);
+  const card = page.getByRole('article', { name: fields.company, exact: true })
+    .filter({ has: page.getByText(fields.position, { exact: true }) });
+  await Promise.all([
+    dialog.waitFor({ state: 'hidden', timeout: WAIT }),
+    card.waitFor({ state: 'visible', timeout: WAIT }),
+  ]);
 }
 
 async function openMoreMenu(card: Locator, page: Page): Promise<Locator> {
