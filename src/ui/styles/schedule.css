@@ -92,6 +92,47 @@
   min-width: 0;
 }
 
+/* 近期安排整条可定位，信封始终独立。 */
+.zj-agenda-panel {
+  border-top: 0;
+}
+
+.zj-agenda-row {
+  padding-block: 4px;
+  gap: 6px;
+}
+
+.zj-agenda-entry {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--zj-touch-target);
+  padding: 10px 6px;
+  border-radius: var(--zj-radius-control);
+  text-align: left;
+  font-weight: var(--zj-font-regular);
+}
+
+.zj-agenda-title-btn:is(:hover, :focus-visible) {
+  background: var(--zj-subtle);
+}
+
+.zj-agenda-position {
+  overflow-wrap: anywhere;
+  color: var(--zj-muted);
+  font-size: var(--zj-secondary-size);
+}
+
+.zj-agenda-row.is-interview .zj-agenda-time,
+.zj-schedule-event.is-interview .zj-schedule-event-time,
+.zj-st-node.is-pending .zj-st-node-clock {
+  font-size: var(--zj-time-size-desktop);
+  font-weight: var(--zj-font-emphasis);
+  color: var(--zj-status-pending);
+}
+
 /* 来源定位高亮 */
 
 .zj-desktop-card.is-located,
@@ -347,12 +388,26 @@
   color: var(--zj-muted);
 }
 
+.zj-schedule-event {
+  --time-width: 52px;
+  --event-gap: 12px;
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.zj-schedule-event > .zj-invitation-btn {
+  margin-top: 2px;
+}
+
 .zj-schedule-event-btn {
   display: grid;
-  grid-template-columns: 48px 8px minmax(0, 1fr) fit-content(28%);
+  flex: 1;
+  grid-template-columns: var(--time-width) 8px minmax(0, 1fr) fit-content(28%);
   align-items: start;
-  gap: 12px;
-  width: 100%;
+  column-gap: var(--event-gap);
+  min-width: 0;
   min-height: var(--event-height);
   padding: 0 3px;
   border-radius: var(--zj-radius-control);
@@ -360,7 +415,7 @@
   overflow-wrap: anywhere;
 }
 
-.zj-schedule-event-btn:hover {
+.zj-schedule-event-btn:is(:hover, :focus-visible) {
   background: var(--zj-subtle);
 }
 
@@ -369,8 +424,12 @@
 }
 
 .zj-schedule-event-track {
-  position: relative;
-  align-self: stretch;
+  position: absolute;
+  inset-block: 0;
+  left: calc(3px + var(--time-width) + var(--event-gap));
+  width: 8px;
+  z-index: 1;
+  pointer-events: none;
   color: var(--zj-accent-mark);
 }
 
@@ -388,11 +447,11 @@
   background: var(--zj-line);
 }
 
-.zj-schedule-event-btn:first-child .zj-schedule-event-track::before {
+.zj-schedule-event:first-child .zj-schedule-event-track::before {
   top: 24px;
 }
 
-.zj-schedule-event-btn:last-child .zj-schedule-event-track::before {
+.zj-schedule-event:last-child .zj-schedule-event-track::before {
   bottom: calc(100% - 24px);
 }
 
@@ -420,6 +479,7 @@
 }
 
 .zj-schedule-event-main {
+  grid-column: 3;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -454,8 +514,28 @@
   text-wrap: balance;
 }
 
-.zj-schedule-event-btn.is-deadline :is(.zj-schedule-event-kind, .zj-schedule-event-time, .zj-schedule-event-track) {
+.zj-schedule-event.is-deadline :is(.zj-schedule-event-kind, .zj-schedule-event-time, .zj-schedule-event-track) {
   color: var(--zj-deadline);
+}
+
+@container (max-width: 480px) {
+  .zj-schedule-event {
+    --event-gap: 8px;
+  }
+
+  .zj-schedule-event-btn {
+    grid-template-columns: var(--time-width) 8px minmax(0, 1fr);
+  }
+
+  .zj-schedule-event-main {
+    padding-bottom: 0;
+  }
+
+  .zj-schedule-event-kind {
+    grid-column: 3;
+    padding-top: 0;
+    text-align: left;
+  }
 }
 
 /* ---------- 跨岗位时间线视图 ---------- */
@@ -632,12 +712,25 @@
   gap: 5px;
 }
 
+.zj-st-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 2px;
+}
+
+.zj-st-node-clock {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .zj-st-node {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
   width: 100%;
+  min-height: var(--zj-touch-target);
   padding: 5px 7px;
   border-inline-start: 2px solid currentColor;
   border-radius: 0 var(--zj-radius-badge) var(--zj-radius-badge) 0;
@@ -699,6 +792,24 @@
 }
 
 @media (max-width: 767px) {
+  .zj-agenda-row.is-interview .zj-agenda-time,
+  .zj-schedule-event.is-interview .zj-schedule-event-time,
+  .zj-st-node.is-pending .zj-st-node-clock {
+    font-size: var(--zj-time-size-mobile);
+  }
+
+  .zj-agenda-entry {
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr);
+    gap: 4px 12px;
+  }
+
+  .zj-agenda-time {
+    grid-column: 2;
+    max-width: 100%;
+    text-align: left;
+  }
+
   .zj-view-nav {
     position: fixed;
     inset: auto 0 0;

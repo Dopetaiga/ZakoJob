@@ -2,9 +2,11 @@ import { captureFocusKey, restoreFocusKey } from '../focus.ts';
 import { getDisplayTime, getJobDisplayName, getLatestStep, getLocalTimeZone, getResultLabel, sortJobsByStar } from '../format.ts';
 import { createIcon } from '../icons.ts';
 import { listScheduleEvents, type ScheduleEvent } from '../schedule-events.ts';
-import type { JobCardData } from '../types.ts';
+import type { InvitationCallbacks, JobCardData } from '../types.ts';
+import { createInvitationButton } from './invitation-button.ts';
 
 export interface ScheduleViewState {
+  invitations?: InvitationCallbacks;
   today: string;
   calendarMonth: string;
   selectedDate: string;
@@ -91,13 +93,34 @@ function appendTimeNote(parent: HTMLElement, event: DisplayEvent): void {
 }
 
 function getEventKindTone(event: ScheduleEvent): 'interview' | 'deadline' {
-  return event.status === '待面试' || event.status === '已面' ? 'interview' : 'deadline';
+  return event.kind === 'interview' ? 'interview' : 'deadline';
 }
 
 function formatCalendarEventSummary(event: ScheduleEvent): string {
-  if (event.status === '待完成') return '笔试截止';
-  if (event.status === '答复期限') return '书面 Offer · 答复截至';
+  if (event.kind === 'assessment') return '笔试截止';
+  if (event.kind === 'offer') return '书面 Offer · 答复截至';
   return event.label;
+}
+
+/** 按岗位和场次分别绑定两个平级按钮，读屏名称沿用列表信息。 */
+function appendEventActions(
+  entry: HTMLElement, locate: HTMLButtonElement, event: DisplayEvent, name: string,
+  onSelect: (jobId: string, stepId: string) => void, invitations?: InvitationCallbacks, status = event.status,
+): void {
+  const label = [
+    name, event.company && event.position, event.label, status, event.date, event.time, event.note,
+  ].filter(Boolean).join(' · ');
+  locate.dataset.action = 'locate-schedule-event';
+  locate.dataset.jobId = event.jobId;
+  locate.dataset.stepId = event.stepId;
+  locate.setAttribute('aria-label', `定位${label}`);
+  locate.addEventListener('click', () => onSelect(event.jobId, event.stepId));
+  entry.append(locate);
+  if (event.kind !== 'interview') return;
+  const invitation = createInvitationButton(event.jobId, event.stepId, label, invitations);
+  if (!invitation) return;
+  invitation.dataset.focusKey = `${locate.dataset.focusKey}:invitation`;
+  entry.append(invitation);
 }
 
 export function createScheduleViewState(today: Date = new Date()): ScheduleViewState {
@@ -358,15 +381,14 @@ export function createCalendarView(
       const list = document.createElement('div');
       list.className = 'zj-cal-agenda-list';
       for (const ev of selectedEvents) {
+        const entry = document.createElement('div');
+        entry.className = `zj-schedule-event is-${getEventKindTone(ev)}`;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `zj-schedule-event-btn is-${getEventKindTone(ev)}`;
-        btn.dataset.action = 'locate-schedule-event';
-        btn.dataset.jobId = ev.jobId;
-        btn.dataset.stepId = ev.stepId;
         btn.dataset.focusKey = `cal-ev:${ev.jobId}:${ev.stepId}`;
 
-        const main = document.createElement('div');
+        const main = document.createElement('span');
         main.className = 'zj-schedule-event-main';
         const companyEl = document.createElement('span');
         companyEl.className = 'zj-schedule-event-company';
@@ -391,11 +413,10 @@ export function createCalendarView(
         const track = document.createElement('span');
         track.className = 'zj-schedule-event-track';
         track.setAttribute('aria-hidden', 'true');
-        btn.append(timeEl, track, main, kindEl);
-        btn.addEventListener('click', () => {
-          onSelect(ev.jobId, ev.stepId);
-        });
-        list.append(btn);
+        entry.append(track);
+        btn.append(timeEl, main, kindEl);
+        appendEventActions(entry, btn, ev, displayName, onSelect, state.invitations);
+        list.append(entry);
       }
       agenda.append(list);
     }
@@ -678,12 +699,11 @@ export function createScheduleTimelineView(
             const stack = document.createElement('div');
             stack.className = 'zj-st-cell-stack';
             for (const ev of dayEvents) {
+              const entry = document.createElement('div');
+              entry.className = 'zj-st-entry';
               const nodeBtn = document.createElement('button');
               nodeBtn.type = 'button';
               nodeBtn.className = 'zj-st-node';
-              nodeBtn.dataset.action = 'locate-schedule-event';
-              nodeBtn.dataset.jobId = ev.jobId;
-              nodeBtn.dataset.stepId = ev.stepId;
               nodeBtn.dataset.focusKey = `st-node:${ev.jobId}:${ev.stepId}`;
 
               if (job.result !== null) {
@@ -698,7 +718,13 @@ export function createScheduleTimelineView(
 
               const titleSpan = document.createElement('span');
               titleSpan.className = 'zj-st-node-title';
-              titleSpan.textContent = ev.time ? `${ev.label} ${ev.time}` : ev.label;
+              titleSpan.textContent = ev.label;
+              if (ev.time) {
+                const time = document.createElement('span');
+                time.className = 'zj-st-node-clock';
+                time.textContent = ev.time;
+                titleSpan.append(document.createTextNode(' '), time);
+              }
 
               const metaSpan = document.createElement('span');
               metaSpan.className = 'zj-st-node-meta';
@@ -708,10 +734,8 @@ export function createScheduleTimelineView(
 
               nodeBtn.append(titleSpan, metaSpan);
               appendTimeNote(nodeBtn, ev);
-              nodeBtn.addEventListener('click', () => {
-                onSelect(ev.jobId, ev.stepId);
-              });
-              stack.append(nodeBtn);
+              appendEventActions(entry, nodeBtn, ev, getJobDisplayName(job), onSelect, state.invitations, metaSpan.textContent);
+              stack.append(entry);
             }
             cell.append(stack);
           }
