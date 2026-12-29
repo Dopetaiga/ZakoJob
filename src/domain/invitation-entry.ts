@@ -1,5 +1,5 @@
 import type { Deadline, Job } from './types.ts';
-import type { InvitationDetail, InvitationLink } from './invitations.ts';
+import type { InvitationDetail, InvitationLink, InvitationSource } from './invitations.ts';
 
 /** 对照来源墙上时间。日期精度、时区或时刻任一变化都要重新确认入口。 */
 export function sameInterviewTime(a?: Deadline | null, b?: Deadline | null): boolean {
@@ -35,6 +35,22 @@ export function isMeetingUrl(value: unknown): value is string {
 export function classifyInvitationLink(link: Pick<InvitationLink, 'label' | 'href'>): 'meeting' | 'other' | 'blocked' {
   if (!isMeetingUrl(link.href) || isAction(link.label)) return 'blocked';
   return meeting.test(link.label) || meeting.test(decodeURIComponent(link.href)) ? 'meeting' : 'other';
+}
+
+/** 信中出现冲突证据时也不能用「沿用」跳过核对。 */
+export function checkMeetingLinks(
+  entryUrl: string, links: readonly InvitationLink[], source: InvitationSource,
+): string | null {
+  if (!isMeetingUrl(entryUrl)) return '请核对本场的 HTTPS 入会地址。';
+  const selected = new URL(entryUrl).href;
+  for (const link of links) {
+    if (!URL.canParse(link.href)) continue;
+    const same = new URL(link.href).href === selected;
+    const kind = classifyInvitationLink(link);
+    if (same && kind === 'blocked') return '操作链接不能用于入会。';
+    if (!same && source === 'agent' && kind === 'meeting') return '来信含其他可能的会议入口，请核对本场地址。';
+  }
+  return null;
 }
 
 export function getInvitationEntry(job: Job, detail: InvitationDetail): { url: string; host: string } | null {
