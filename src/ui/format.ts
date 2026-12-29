@@ -396,7 +396,7 @@ export function formatStepTitle(step: JobStep): StepTitleParts {
     case 'interview':
       return {
         primary: step.roundLabel.trim() || '面试',
-        substatus: step.status === 'pending' ? '待面试' : '已面',
+        substatus: step.status === 'pending' ? '待面试' : step.passedBy ? '已通过' : '已面',
       };
     case 'oc':
       return { primary: 'OC' };

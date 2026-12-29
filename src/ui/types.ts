@@ -45,6 +45,8 @@ export type JobStep =
       kind: 'interview';
       roundLabel: string;
       status: 'pending' | 'completed';
+      passedBy?: { nodeId: string; previousStatus: 'pending' | 'done' };
+      sameRound?: boolean;
       scheduledAt?: StepTimeValue;
     }
   | {
@@ -91,6 +93,7 @@ export type AddStepInput =
       kind: 'interview';
       roundLabel: string;
       status: 'pending' | 'completed';
+      sameRound?: boolean;
       scheduledAt?: StepTimeValue;
     }
   | { kind: 'oc' }
@@ -139,7 +142,12 @@ export type ContextualQuickAction =
       primary: boolean;
     };
 
-export interface JobBoardCallbacks {
+export interface InvitationCallbacks {
+  hasInvitation?: (jobId: string, stepId: string) => boolean;
+  onOpenInvitation?: (jobId: string, stepId: string, trigger: HTMLButtonElement) => void;
+}
+
+export interface JobBoardCallbacks extends InvitationCallbacks {
   onToggleStar?: (job: JobCardData, nextStarred: boolean) => void;
   onRequestAddJob?: () => void;
   onRequestEditDetails?: (job: JobCardData) => void;

@@ -1,6 +1,7 @@
 export type IconName =
   | 'board'
   | 'calendar'
+  | 'mail'
   | 'timeline'
   | 'plus'
   | 'star'
@@ -24,6 +25,7 @@ export type IconName =
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const ICON_PATHS: Record<IconName, string[]> = {
+  mail: ['M5 5h14q3 0 3 3v8q0 3-3 3H5q-3 0-3-3V8q0-3 3-3Z', 'm3 7 8 6q1 .75 2 0l8-6'],
   board: [
     'M5 7h14a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 19 21H5a2.5 2.5 0 0 1-2.5-2.5v-9A2.5 2.5 0 0 1 5 7Z',
     'M8.5 7V5a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v2M2.5 12q9.5 4.5 19 0M12 14v2',
