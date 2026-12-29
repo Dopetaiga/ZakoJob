@@ -402,3 +402,31 @@ test('邮件剧本的 HTTP 示例逐条在隔离空板执行，回读两份申�
     ['demo-new', 'demo-exam', { precision: 'date', date: '2027-01-09' }],
   ]);
 });
+
+test('补资料不能借用另一份申请的招聘链接或公司与职位组合', async () => {
+  const postingUrl = 'https://example.test/open/other';
+  const profile = { company: '示例三', position: '销售' };
+  await submit({ kind: 'create_job', jobId: 'source', input: { ...profile, postingUrl } });
+  for (const [jobId, input, patch] of [
+    ['no-link', { ...profile, position: '市场' }, { postingUrl }],
+    ['no-title', { company: profile.company, postingUrl: 'https://example.test/open/current' }, { position: profile.position }],
+  ] as const) {
+    const before = await ownerCommand({ kind: 'create-job', jobId, input });
+    const result = await submit({ kind: 'update_job', jobId, expectedVersion: 1, patch }, 409);
+    assert.equal(result.reason, 'conflict');
+    assert.deepEqual(await readJob(jobId), before.job);
+  }
+});
+
+test('同名待面试且原安排相同，无法区分改期对象时返回候选节点', async () => {
+  const jobId = 'ambiguous-session';
+  await ownerCommand({ kind: 'create-job', jobId, input: { company: '示例四', position: '运营' } });
+  const step = { kind: 'interview', round: '技术面', scheduledAt: wednesday };
+  await ownerCommand({ kind: 'log-step', jobId, expectedVersion: 1, nodeId: 'one', step });
+  const before = await ownerCommand({ kind: 'log-step', jobId, expectedVersion: 2, nodeId: 'two', step });
+  const result = await submit({ kind: 'reschedule_step', jobId, expectedVersion: 3,
+    nodeId: 'one', previous: wednesday, when: friday }, 409);
+  assert.equal(result.reason, 'ambiguousStep');
+  assert.deepEqual(result.nodeIds, ['one', 'two']);
+  assert.deepEqual(await readJob(jobId), before.job);
+});

@@ -153,6 +153,12 @@ export async function handleBoardRequest(
     if (error instanceof BodyError) {
       return { handled: true, response: json({ error: error.message, code: 'INVALID_BODY' }, 400) };
     }
+    if (agentRoute && request.method === 'POST') {
+      return {
+        handled: true,
+        response: json({ error: '操作结果未确认，请先重读岗位核对。', code: 'INTERNAL_ERROR' }, 500),
+      };
+    }
     return {
       handled: true,
       response: json({ error: '暂时无法完成操作，请稍后重试。', code: 'INTERNAL_ERROR' }, 500),
