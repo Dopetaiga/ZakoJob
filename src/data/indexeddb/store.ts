@@ -5,7 +5,7 @@
  * 在同一浏览器配置、同一站点来源持久保存岗位与偏好，断网时仍可写。
  *
  * 事务规则：
- * - 岗位命令在一个 `readwrite` 事务内核对版本、应用领域动作并更新记录，
+ * - 岗位与邀请命令在一个 `readwrite` 事务内核对版本、应用领域动作并更新记录，
  *   以事务完成为成功；事务中止返回失败，读回值仍是先前已提交的数据。
  * - 偏好按补丁只写提供的范围，保留其他范围。
  * - 导出用同一个跨对象存储的只读事务读取全部岗位与偏好，得到一致快照。
@@ -21,6 +21,7 @@ import {
   type CommandOutcome,
   type ExportOutcome,
   type ImportOutcome,
+  type InvitationCommand,
   type InvitationDetail,
   type InvitationState,
   type JobBoardStore,
@@ -32,16 +33,13 @@ import {
 } from '../contract.ts';
 import { decodeBackup, encodeBackup } from '../backup.ts';
 import {
-  BOARD_DATABASE_NAME, DETAILS_STORE, JOBS_STORE, PREFERENCES_STORE, STATES_STORE,
+  BOARD_DATABASE_NAME, DETAILS_STORE, INVITATION_STORES, JOBS_STORE, PREFERENCES_STORE, STATES_STORE,
   openDatabase, promisifyRequest,
 } from './database.ts';
 import { validatePreferencesPatch } from '../preferences.ts';
-import {
-  commandValidationFailure,
-  dispatchCreateJobCommand,
-  dispatchJobCommand,
-  validateJobCommand,
-} from '../commands.ts';
+import { commandValidationFailure, validateJobCommand } from '../commands.ts';
+import { validateInvitationCommand, validateInvitationExtension } from '../invitations.ts';
+import { saveBoardChange } from './commands.ts';
 
 export { BOARD_DATABASE_NAME };
 const PREFERENCES_KEY = 'board';
@@ -110,6 +108,18 @@ export async function createIndexedDbJobBoard(
     }
   }
 
+  async function submitChange(command: JobCommand | InvitationCommand): Promise<CommandOutcome> {
+    try {
+      // 固定本次提交内容，避免等待另一标签页释放事务时草稿发生变化。
+      const change = structuredClone(command);
+      return await runTransaction([JOBS_STORE, ...INVITATION_STORES], 'readwrite', tx =>
+        saveBoardChange(tx, change));
+    } catch {
+      // 数据库异常可能包含键或写入内容，不传递给页面或日志。
+      return { status: 'failed', message: '本地看板保存失败，请检查浏览器存储空间并刷新重试。' };
+    }
+  }
+
   const store = {
     mode: 'indexeddb' as const,
 
@@ -157,54 +167,15 @@ export async function createIndexedDbJobBoard(
     },
 
     async submitJobCommand(command: JobCommand): Promise<CommandOutcome> {
-      const validationMessage = validateJobCommand(command);
-      if (validationMessage) {
-        return { status: 'rejected', failure: commandValidationFailure(validationMessage) };
-      }
-      try {
-        if (command.kind === 'create-job') {
-          return await runTransaction<CommandOutcome>([JOBS_STORE], 'readwrite', async (tx) => {
-            const jobs = tx.objectStore(JOBS_STORE);
-            const existing = await promisifyRequest(
-              jobs.get(command.jobId) as IDBRequest<Job | undefined>,
-            );
-            if (existing) {
-              return { status: 'rejected', failure: { reason: 'versionConflict' } };
-            }
-            const created = dispatchCreateJobCommand(command);
-            if (!created.ok) {
-              return { status: 'rejected', failure: created.failure };
-            }
-            // 稳定 ID 插入且禁止覆盖同 ID 记录。
-            await promisifyRequest(jobs.add(created.job));
-            return { status: 'confirmed', job: created.job };
-          });
-        }
+      const issue = validateJobCommand(command) ?? validateInvitationExtension(command);
+      if (issue) return { status: 'rejected', failure: commandValidationFailure(issue) };
+      return submitChange(command);
+    },
 
-        return await runTransaction<CommandOutcome>([JOBS_STORE], 'readwrite', async (tx) => {
-          const jobs = tx.objectStore(JOBS_STORE);
-          const current = await promisifyRequest(
-            jobs.get(command.jobId) as IDBRequest<Job | undefined>,
-          );
-          if (!current) {
-            return {
-              status: 'rejected',
-              failure: {
-                reason: 'invalidInput',
-                message: `岗位「${command.jobId}」不存在，可能已被删除或属于另一浏览器。`,
-              },
-            };
-          }
-          const applied = dispatchJobCommand(current, command);
-          if (!applied.ok) {
-            return { status: 'rejected', failure: applied.failure };
-          }
-          await promisifyRequest(jobs.put(applied.job));
-          return { status: 'confirmed', job: applied.job };
-        });
-      } catch (error) {
-        return { status: 'failed', message: readFailureMessage(error) };
-      }
+    async submitInvitation(command: InvitationCommand): Promise<CommandOutcome> {
+      const issue = validateInvitationCommand(command);
+      if (issue) return { status: 'rejected', failure: commandValidationFailure(issue) };
+      return submitChange(command);
     },
 
     async getPreferences(): Promise<ReadResult<BoardPreferences>> {

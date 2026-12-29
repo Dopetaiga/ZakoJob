@@ -1,13 +1,16 @@
 import { matchJob, newId, type Job } from '../../domain/index.ts';
 import {
   type CommandOutcome,
+  type InvitationCommand,
   type JobBoardStore,
   type JobCommand,
 } from '../../data/contract.ts';
 import { createAgendaSection } from '../components/agenda-section.ts';
 import { createDesktopJobBoard } from '../components/desktop-job-card.ts';
 import { createFeedbackBanner } from '../components/feedback-banner.ts';
+import { createInvitationDialog } from '../components/invitation-dialog.ts';
 import { createInvitationPrivacyPanel } from '../components/invitation-privacy.ts';
+import { createInvitationIndex, invitationFocusReturn } from './invitations.ts';
 import {
   createJobDetailDialog,
   createJobFormDialog,
@@ -153,6 +156,7 @@ export function createJobBoardApp(
   options: JobBoardAppOptions,
 ): JobBoardAppHandle {
   const { container, store } = options;
+  const invitations = createInvitationIndex(store);
   const initialHash = typeof window === 'undefined' ? '' : window.location?.hash ?? '';
   let pendingPrefill = parsePrefillHash(initialHash);
   if (!pendingPrefill) consumePrefillFromLocation();
@@ -360,7 +364,7 @@ export function createJobBoardApp(
   };
 
   const runJobCommand = async (
-    command: JobCommand,
+    command: JobCommand | InvitationCommand,
     successLabel: string,
     previousResultJob?: JobCardData,
   ): Promise<{ ok: boolean; errorMessage?: string }> => {
@@ -374,19 +378,34 @@ export function createJobBoardApp(
     }
     feedbackBanner.setState({ tone: 'saving', message: '正在保存…' });
     try {
-      const outcome = await store.submitJobCommand(command);
+      const privateWrite = command.kind === 'save-invitation' || command.kind === 'clear-invitation' ||
+        command.kind === 'delete-message';
+      const outcome = privateWrite
+        ? await store.submitInvitation?.(command)
+        : await store.submitJobCommand(command);
+      if (!outcome) return { ok: false, errorMessage: '当前版本不支持修改邀请。' };
+      let indexRead = true;
+      if (outcome.status === 'confirmed') {
+        if (activeRefresh) await activeRefresh;
+        if (command.kind === 'clear-invitation') invitations.forget(command.jobId, command.nodeId);
+        if (command.kind === 'remove-latest-step') invitations.forget(command.jobId, command.expectedLastNodeId);
+        if (privateWrite || (command.kind === 'log-step' && command.invitation) ||
+          (command.kind === 'update-step' && command.payload.targetKind === 'interview')) {
+          indexRead = await invitations.read();
+        }
+      }
       const result = handleCommandOutcome(outcome, successLabel, previousResultJob);
+      if (!indexRead) reportInvitationReadFailure();
       if (classifyCommandOutcome(outcome) === 'conflict') await refresh();
       if (!result.ok && targetJobId) {
         const job = jobs.find((item) => item.id === targetJobId);
         if (job) detailDialog.update(job, result.errorMessage);
       }
       return result;
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : '提交保存请求失败，请重试。';
+    } catch {
+      const msg = '未确认是否保存，请刷新查看';
       feedbackBanner.setState({
-        tone: 'failed',
+        tone: 'unknown',
         message: msg,
         allowRefresh: true,
         sticky: true,
@@ -434,6 +453,22 @@ export function createJobBoardApp(
     return result.ok;
   });
 
+  const withdrawStep = async (jobId: string, nodeId: string, expectedVersion: number) => {
+    const status = invitations.getStatus(jobId, nodeId);
+    if (status === 'unknown' && !(await invitations.read())) {
+      reportInvitationReadFailure();
+      return { ok: false, errorMessage: '无法核对关联邀请，请重试。' };
+    }
+    const linked = invitations.hasInvitation(jobId, nodeId);
+    if (linked && !window.confirm('撤回末步会同时删除该场邀请资料和全部原文副本，邮箱原件保留。确认撤回？')) {
+      return { ok: false, errorMessage: '' };
+    }
+    return runJobCommand({
+      kind: 'remove-latest-step', jobId, expectedVersion, expectedLastNodeId: nodeId,
+      ...(linked ? { confirmInvitationDeletion: true } : {}),
+    }, '已撤回末步');
+  };
+
   const stepFormDialog = createStepFormDialog(async (payload) => {
     if (payload.mode === 'create') {
       const result = await runJobCommand(
@@ -443,6 +478,7 @@ export function createJobBoardApp(
           expectedVersion: payload.expectedVersion,
           nodeId: payload.nodeId,
           step: addStepInputToLogPayload(payload.step),
+          ...(payload.invitation && { invitation: payload.invitation }),
         },
         '已登记新进展',
       );
@@ -452,7 +488,7 @@ export function createJobBoardApp(
       return result.ok;
     }
 
-    const updatePayload = addStepInputToUpdatePayload(payload.step, payload.preservePass);
+    const updatePayload = addStepInputToUpdatePayload(payload.step, payload.preserveStatus);
     if (!updatePayload) {
       stepFormDialog.showError('该环节类型不支持编辑。');
       return false;
@@ -465,6 +501,8 @@ export function createJobBoardApp(
         expectedVersion: payload.expectedVersion,
         nodeId: payload.nodeId,
         payload: updatePayload,
+        ...(payload.invitation && { invitation: payload.invitation }),
+        ...(payload.keepEntry && { keepEntry: true }),
       },
       '已更正历史环节',
     );
@@ -474,16 +512,10 @@ export function createJobBoardApp(
     return result.ok;
   },
   {
+    invitations: store.getInvitation && store.listInvitationStates && store.submitInvitation
+      ? { store, index: invitations } : undefined,
     async onRemoveLatestStep(payload) {
-      const result = await runJobCommand(
-        {
-          kind: 'remove-latest-step',
-          jobId: payload.jobId,
-          expectedVersion: payload.expectedVersion,
-          expectedLastNodeId: payload.nodeId,
-        },
-        '已撤回末步',
-      );
+      const result = await withdrawStep(payload.jobId, payload.nodeId, payload.expectedVersion);
       if (!result.ok && result.errorMessage) {
         stepFormDialog.showError(result.errorMessage);
       }
@@ -627,6 +659,16 @@ export function createJobBoardApp(
   };
 
   const callbacks: JobBoardCallbacks = {
+    hasInvitation: invitations.hasInvitation,
+    onOpenInvitation(jobId, stepId, trigger) {
+      const job = jobs.find(item => item.id === jobId);
+      const step = job?.steps.find(item => item.id === stepId);
+      if (!job || step?.kind !== 'interview' || pendingJobIds.has(jobId)) return;
+      const back = invitationFocusReturn(trigger, workspaceHost, () =>
+        detailDialog.findAction(`edit-${stepId}`) ?? detailDialog.findAction('profile') ??
+        (navState.activePage === 'board' ? findCardFocusFallback(jobId, 'edit-step', stepId) : null));
+      invitationDialog.open(job, step, back);
+    },
     onRequestEditDetails(job) {
       const trigger =
         getActiveFocusElement() ??
@@ -710,15 +752,7 @@ export function createJobBoardApp(
     },
     async onRemoveLatestStep(job, latestStep) {
       if (pendingJobIds.has(job.id)) return false;
-      const result = await runJobCommand(
-        {
-          kind: 'remove-latest-step',
-          jobId: job.id,
-          expectedVersion: job.version,
-          expectedLastNodeId: latestStep.id,
-        },
-        `${getJobDisplayName(job)} 已撤回末步`,
-      );
+      const result = await withdrawStep(job.id, latestStep.id, job.version);
       return result.ok;
     },
     onSetResult(job, result) {
@@ -727,6 +761,8 @@ export function createJobBoardApp(
     },
   };
   const detailDialog = createJobDetailDialog(callbacks);
+  const invitationDialog = createInvitationDialog({ store, submit: runJobCommand, refresh: () => refresh() });
+  scheduleState.invitations = callbacks;
 
   const handleExportBackup = async (): Promise<{
     ok: boolean;
@@ -880,6 +916,7 @@ export function createJobBoardApp(
 
   const agendaSection = createAgendaSection({
     jobs,
+    invitations: callbacks,
     onSelectJob: handleScheduleSelect,
   });
 
@@ -1067,6 +1104,9 @@ export function createJobBoardApp(
 
     const cardFocus = captureCardFocus(modulesContainer);
     const focusKey = captureFocusKey(workspaceHost);
+    const sidebarTop = workspaceHost.querySelector('.zj-workspace-calendar')?.scrollTop;
+    const scroller = workspaceHost.querySelector('.zj-st-scroller');
+    if (scroller) scheduleState.timelineScrollLeft = scroller.scrollLeft;
     workspaceHost.innerHTML = '';
 
     if (loading) {
@@ -1090,7 +1130,7 @@ export function createJobBoardApp(
       const body = document.createElement('div');
       body.className = 'zj-schedule-page-body';
       if (view === 'agenda') {
-        agendaSection.update({ jobs, onSelectJob: handleScheduleSelect });
+        agendaSection.update({ jobs, onSelectJob: handleScheduleSelect, invitations: callbacks });
         body.append(agendaSection.element);
       } else if (view === 'calendar') {
         body.append(createCalendarView(jobs, scheduleState, handleScheduleSelect));
@@ -1118,6 +1158,7 @@ export function createJobBoardApp(
 
       grid.append(primaryCol, calendarAside);
       workspaceHost.append(grid);
+      if (sidebarTop) calendarAside.scrollTop = sidebarTop;
     } else {
       workspaceHost.append(modulesContainer);
     }
@@ -1137,15 +1178,16 @@ export function createJobBoardApp(
     );
   };
 
+  const dialogs = [jobFormDialog, stepFormDialog, detailDialog, invitationDialog, settingsDialog];
   const tryOpenPrefill = (records: readonly Job[]): void => {
     if (!pendingPrefill) return;
-    prefillDeferred = [jobFormDialog, stepFormDialog, detailDialog, settingsDialog].some(({ dialog }) => dialog.open);
+    prefillDeferred = dialogs.some(({ dialog }) => dialog.open);
     if (prefillDeferred) return;
     openPrefilledForm(pendingPrefill, records);
     pendingPrefill = null;
     if (window.location?.hash === initialHash) consumePrefillFromLocation();
   };
-  for (const { dialog } of [jobFormDialog, stepFormDialog, detailDialog, settingsDialog]) {
+  for (const { dialog } of dialogs) {
     dialog.addEventListener('close', () => {
       if (prefillDeferred) {
         prefillDeferred = false;
@@ -1153,6 +1195,10 @@ export function createJobBoardApp(
       }
     });
   }
+
+  const reportInvitationReadFailure = () => feedbackBanner.setState({
+    tone: 'failed', message: '未能读取邀请状态，请刷新查看。', allowRefresh: true,
+  });
 
   const readBoard = async (): Promise<boolean> => {
     refreshBtn.disabled = true;
@@ -1170,6 +1216,7 @@ export function createJobBoardApp(
           sticky: true,
         });
       } else {
+        const indexRead = await invitations.read();
         jobs = jobsRes.value.map(domainJobToCardData).reverse();
         if (detailDialog.dialog.open) {
           const current = jobs.find((job) => job.id === detailDialog.dialog.dataset.jobId);
@@ -1177,6 +1224,7 @@ export function createJobBoardApp(
           else detailDialog.close();
         }
         feedbackBanner.onRefreshAcknowledge('（已重读最新记录，请核对当前状态）');
+        if (!indexRead) reportInvitationReadFailure();
         records = jobsRes.value;
       }
       return jobsRes.ok;
@@ -1227,6 +1275,7 @@ export function createJobBoardApp(
     jobFormDialog.dialog,
     stepFormDialog.dialog,
     detailDialog.dialog,
+    invitationDialog.dialog,
     settingsDialog.dialog,
     chooser,
   );
@@ -1274,6 +1323,7 @@ export function createJobBoardApp(
       prefillDeferred = false;
       chooser.remove();
       detailDialog.destroy();
+      invitationDialog.destroy();
       settingsDialog.destroy();
       shell.remove();
     },

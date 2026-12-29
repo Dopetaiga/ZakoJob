@@ -95,7 +95,7 @@ export function addStepInputToLogPayload(input: AddStepInput): LogStepPayload {
 
 export function addStepInputToUpdatePayload(
   input: AddStepInput,
-  preservePass = false,
+  preserveStatus = false,
 ): UpdateStepPayload | null {
   switch (input.kind) {
     case 'assessment':
@@ -111,7 +111,7 @@ export function addStepInputToUpdatePayload(
         targetKind: 'interview',
         patch: {
           round: input.roundLabel,
-          ...(!preservePass ? { status: input.status === 'completed' ? 'done' : 'pending' } : {}),
+          ...(!preserveStatus ? { status: input.status === 'completed' ? 'done' : 'pending' } : {}),
           ...(input.sameRound !== undefined ? { sameRound: input.sameRound } : {}),
           scheduledAt: input.scheduledAt
             ? stepTimeToDeadline(input.scheduledAt) ?? null
