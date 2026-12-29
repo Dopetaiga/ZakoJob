@@ -14,7 +14,9 @@
     "test": "tsx --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
-    "misans": "5.0.0"
+    "@noble/hashes": "2.0.1",
+    "misans": "5.0.0",
+    "parse5": "8.0.0"
   },
   "devDependencies": {
     "@playwright/test": "1.56.1",
