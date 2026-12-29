@@ -18,12 +18,15 @@ import {
   type TimeZoneName,
 } from '../../domain/index.ts';
 import { dispatchCreateJobCommand, dispatchJobCommand } from '../../data/commands.ts';
+import { invitationState } from '../../data/invitations.ts';
+import { createDemoInvitations } from './invitation-samples.ts';
 import {
   BACKUP_FORMAT,
   BACKUP_VERSION,
   defaultBoardPreferences,
   type BoardPreferences,
   type CommandOutcome,
+  type InvitationDetail,
   type JobBoardStore,
   type LogStepPayload,
 } from '../../data/contract.ts';
@@ -53,6 +56,7 @@ export interface ScheduleScenarioDef {
   readonly id: ScheduleScenarioId;
   readonly label: string;
   readonly createJobs: () => Job[];
+  readonly createInvitations?: () => InvitationDetail[];
 }
 
 function dt(date: string, time: string, timeZone: TimeZoneName = TZ): Deadline {
@@ -705,7 +709,7 @@ function createDenseMonthJobs(): Job[] {
 
 export const SCHEDULE_SCENARIOS: readonly ScheduleScenarioDef[] = [
   { id: 'dense-month', label: '十余岗位密集月', createJobs: createDenseMonthJobs },
-  { id: 'invitations', label: '面试邀请', createJobs: createInvitationJobs },
+  { id: 'invitations', label: '面试邀请', createJobs: createInvitationJobs, createInvitations: createDemoInvitations },
   { id: 'sparse', label: '稀疏周', createJobs: createSparseJobs },
   { id: 'same-day-multi', label: '多岗位同日', createJobs: createSameDayMultiJobs },
   { id: 'same-job-same-day', label: '同岗同日', createJobs: createSameJobSameDayJobs },
@@ -727,18 +731,26 @@ export function resolveScheduleScenario(rawId: string | null | undefined): Sched
 /**
  * 完全隔离的内存存储适配器：支持真实岗位卡与弹窗的所有领域命令，不读写 IndexedDB、localStorage 或服务端 API。
  */
-export function createIsolatedDemoStore(initialJobs: Job[]): JobBoardStore {
-  let jobs: Job[] = orderJobList([...initialJobs]);
+export function createIsolatedDemoStore(initialJobs: Job[], initialInvitations: InvitationDetail[] = []): JobBoardStore {
+  let jobs: Job[] = orderJobList(structuredClone(initialJobs));
+  const invitations = structuredClone(initialInvitations);
   let prefs: BoardPreferences = defaultBoardPreferences();
 
   return {
     // 演示存储与 IndexedDB 行为一致（本地写完即确认），不使用 Sites 网络模式。
     mode: 'indexeddb',
     async listJobs() {
-      return { ok: true, value: orderJobList(jobs) };
+      return { ok: true, value: structuredClone(jobs) };
     },
     async getJob(jobId) {
-      return { ok: true, value: jobs.find((j) => j.id === jobId) ?? null };
+      return { ok: true, value: structuredClone(jobs.find((j) => j.id === jobId) ?? null) };
+    },
+    async listInvitationStates() {
+      return { ok: true, value: invitations.map(invitationState) };
+    },
+    async getInvitation(jobId, nodeId) {
+      const detail = invitations.find(item => item.jobId === jobId && item.nodeId === nodeId);
+      return { ok: true, value: structuredClone(detail ?? null) };
     },
     async submitJobCommand(cmd): Promise<CommandOutcome> {
       // 命令执行统一复用数据层的分发函数，避免在演示台复制领域动作路由。

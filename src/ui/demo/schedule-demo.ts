@@ -207,7 +207,7 @@ export function mountScheduleDemo(container: HTMLElement): {
     }
 
     appHandle?.destroy();
-    const store = createIsolatedDemoStore(activeScenario.createJobs());
+    const store = createIsolatedDemoStore(activeScenario.createJobs(), activeScenario.createInvitations?.());
     appHandle = createJobBoardApp({
       container: boardHost,
       store,
