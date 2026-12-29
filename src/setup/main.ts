@@ -5,5 +5,5 @@ import { mountSetupPage } from './setup-page.ts';
 
 const root = document.getElementById('setup-app');
 if (root) {
-  mountSetupPage(root);
+  mountSetupPage(root, import.meta.env.MODE);
 }

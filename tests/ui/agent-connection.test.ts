@@ -2,7 +2,7 @@
  * 3.3 / 3.4 独立单测：
  * - 四项能力组合与 L1–L5 分级模型（覆盖六类输出与边界保护）；
  * - 通用连接指令脱敏、无自由文本拼接与无查询/片段泄露；
- * - 设置内「连接 AI 助手」组件（静态 / 私有 / 原生 / 未知、无厂商菜单、剪贴板回退）；
+ * - 安装页构建类型判定与分支入口；
  * - README、docs/agent-setup.md 与 setup-page.ts 内容一致性。
  */
 
@@ -14,14 +14,14 @@ import { fileURLToPath } from 'node:url';
 
 import { isValidIanaTimeZone } from '../../src/domain/index.ts';
 import {
-  REPO_URL,
+  resolveSetupMode,
   buildUniversalAgentConnectPrompt,
   detectBrowserTimeZone,
   evaluateAgentCapabilityReport,
   sanitizeBoardUrl,
   type AgentCapabilityInput,
 } from '../../src/setup/agent-capability.ts';
-import { createAgentConnectionPanel } from '../../src/ui/components/agent-connection-guide.ts';
+import { REPO_URL } from '../../src/setup/repository.ts';
 
 const REPO_ROOT = path.resolve(
   fileURLToPath(new URL('../../', import.meta.url)),
@@ -460,192 +460,27 @@ describe('3.3 通用指令脱敏、去查询/片段与无自由文本拼接', ()
   });
 });
 
-/* ------------------------------------------------------------------ */
-/* 极简 DOM 替身：验证独立组件无厂商菜单、无自由文本拼入与剪贴板回退       */
-/* ------------------------------------------------------------------ */
-
-class MiniNode {
-  parentNode: MiniEl | null = null;
-}
-class MiniText extends MiniNode {
-  constructor(public textContent: string) {
-    super();
-  }
-}
-class MiniEl extends MiniNode {
-  tagName: string;
-  className = '';
-  dataset: Record<string, string> = {};
-  attrs = new Map<string, string>();
-  children: MiniEl[] = [];
-  childNodes: MiniNode[] = [];
-  listeners = new Map<string, Array<(e?: unknown) => void>>();
-  open = false;
-  hidden = false;
-  type = '';
-  href = '';
-  value = '';
-  style: Record<string, string> = {};
-  focused = false;
-  private _text = '';
-
-  constructor(tag: string) {
-    super();
-    this.tagName = tag.toUpperCase();
-  }
-  get textContent(): string {
-    if (this.childNodes.length === 0) return this._text;
-    return this.childNodes
-      .map((n) => (n instanceof MiniText ? n.textContent : (n as MiniEl).textContent))
-      .join('');
-  }
-  set textContent(val: string) {
-    this._text = val;
-    this.children = [];
-    this.childNodes = val ? [new MiniText(val)] : [];
-  }
-  setAttribute(k: string, v: string) {
-    this.attrs.set(k, v);
-  }
-  getAttribute(k: string) {
-    return this.attrs.get(k) ?? null;
-  }
-  append(...nodes: Array<MiniNode | string>) {
-    for (const item of nodes) {
-      const n = typeof item === 'string' ? new MiniText(item) : item;
-      n.parentNode = this;
-      this.childNodes.push(n);
-      if (n instanceof MiniEl) this.children.push(n);
+describe('安装页按构建类型选择接入路径', () => {
+  it('只识别本机、正式静态和私有站构建，其他情况先自查', () => {
+    assert.equal(resolveSetupMode('development'), 'indexeddb');
+    assert.equal(resolveSetupMode('production'), 'indexeddb');
+    assert.equal(resolveSetupMode('sites'), 'sites');
+    for (const mode of [undefined, '', 'preview', 'sites?verified=true']) {
+      assert.equal(resolveSetupMode(mode), 'unknown');
     }
-  }
-  appendChild(node: MiniNode) {
-    this.append(node);
-    return node;
-  }
-  remove() {}
-  addEventListener(type: string, fn: (e?: unknown) => void) {
-    const arr = this.listeners.get(type) ?? [];
-    arr.push(fn);
-    this.listeners.set(type, arr);
-  }
-  async clickAsync() {
-    for (const fn of this.listeners.get('click') ?? []) {
-      await fn();
+  });
+
+  it('连接指令只引用本版剧本，区分新场预填与原节点改期', () => {
+    for (const mode of ['indexeddb', 'sites', 'unknown'] as const) {
+      const prompt = buildUniversalAgentConnectPrompt({ mode });
+      assert.match(prompt, /安装时的分支或提交.*AGENTS.md.*docs\/agent-setup.md/);
+      assert.match(prompt, /仅用于建档或新增场次.*改期.*原节点/);
+      assert.match(prompt, /勿.*邮件原文.*会议入口/);
+      assert.doesNotMatch(prompt, /已授权|已接入|优先检查/);
+      if (mode === 'sites') assert.match(prompt, /专属绑定.*各自的站主授权/);
     }
-  }
-  focus() {
-    this.focused = true;
-  }
-  findAll(predicate: (el: MiniEl) => boolean): MiniEl[] {
-    const out: MiniEl[] = [];
-    const walk = (el: MiniEl) => {
-      if (predicate(el)) out.push(el);
-      for (const c of el.children) walk(c);
-    };
-    walk(this);
-    return out;
-  }
-}
-
-function installMiniDom() {
-  const prev = {
-    document: (globalThis as Record<string, unknown>).document,
-    window: (globalThis as Record<string, unknown>).window,
-  };
-  let selectedNode: unknown = null;
-  const doc = {
-    body: new MiniEl('body'),
-    activeElement: null,
-    createElement: (tag: string) => new MiniEl(tag),
-    createElementNS: (_ns: string, tag: string) => new MiniEl(tag),
-    createTextNode: (t: string) => new MiniText(t),
-    createRange: () => ({
-      selectNodeContents(node: unknown) {
-        selectedNode = node;
-      },
-    }),
-  };
-  const win = {
-    location: { href: 'http://localhost:5173/?secret=nope#prefill=abc' },
-    getSelection: () => ({
-      removeAllRanges() {},
-      addRange() {},
-    }),
-  };
-  Object.assign(globalThis, { document: doc, window: win });
-  return {
-    getSelectedNode: () => selectedNode,
-    restore: () => {
-      Object.assign(globalThis, prev);
-    },
-  };
-}
-
-describe('3.3 设置内「连接 AI 助手」独立组件', () => {
-  it('静态 / 私有 / 未知模式无厂商菜单、不拼入自由文本 label、不展示开发者术语', async () => {
-    const dom = installMiniDom();
-    try {
-      // 1. 静态版忽略原生入口，仅人工预填，且绝不从 URL 查询参数读取伪造时区
-      const staticPanel = createAgentConnectionPanel({
-        mode: 'indexeddb',
-        boardUrl: 'http://localhost:5173/?secret=nope&tz=Pacific/Honolulu#prefill=abc',
-        verifiedNativeConnection: {
-          verified: true,
-          label: '不应出现的自由文本 Bearer secret-token-999',
-          summary: '静态版不应展示',
-        },
-        copyText: async () => false,
-      });
-      const staticRoot = staticPanel.element as unknown as MiniEl;
-      assert.equal(staticRoot.findAll((e) => e.tagName === 'SELECT').length, 0);
-      assert.equal(staticRoot.findAll((e) => e.dataset.nativeConnection === 'verified').length, 0);
-      assert.ok(staticRoot.textContent.includes('静态版 · 人工预填'));
-      assert.ok(staticRoot.textContent.includes('http://localhost:5173/'));
-      assert.equal(staticRoot.textContent.includes('secret=nope'), false);
-      assert.equal(staticPanel.getPromptText().includes('Pacific/Honolulu'), false);
-      assert.equal(staticRoot.textContent.includes('不伪造'), false);
-      assert.deepEqual(detectSensitiveSecrets(staticPanel.getPromptText()), []);
-
-      // 剪贴板不可用时触发手工选中回退
-      const copyBtn = staticRoot.findAll(
-        (e) => e.dataset.action === 'copy-agent-connect-prompt',
-      )[0]!;
-      await copyBtn.clickAsync();
-      const status = staticRoot.findAll((e) => e.dataset.copyStatus !== undefined)[0]!;
-      assert.equal(status.dataset.copyStatus, 'manual-select');
-      assert.ok(status.textContent.includes('已为你选中上方指令'));
-      assert.ok(dom.getSelectedNode() !== null);
-      assert.equal(copyBtn.focused, true);
-
-      // 2. 私有站带原生入口：界面展示原生块，但自由文本 label 绝不拼入复制指令
-      const nativeLabel = '自定义连接_FREE_TEXT_LABEL_XYZ';
-      const sitesPanel = createAgentConnectionPanel({
-        mode: 'sites',
-        boardUrl: 'https://my-private-site.example/?token=123#hash',
-        verifiedNativeConnection: {
-          verified: true,
-          label: nativeLabel,
-          summary: '使用当前平台已核验的原生连接。',
-        },
-      });
-      const sitesRoot = sitesPanel.element as unknown as MiniEl;
-      assert.equal(sitesRoot.findAll((e) => e.dataset.nativeConnection === 'verified').length, 1);
-      assert.equal(sitesPanel.getPromptText().includes(nativeLabel), false);
-      assert.equal(sitesPanel.getPromptText().includes('my-private-site.example'), false);
-      assert.equal(sitesRoot.textContent.includes('token=123'), false);
-      assert.equal(sitesRoot.textContent.includes('不伪造'), false);
-      assert.deepEqual(detectSensitiveSecrets(sitesPanel.getPromptText()), []);
-
-      // 3. 未知环境：保守提示，不声称直写
-      const unknownPanel = createAgentConnectionPanel({ mode: 'unknown' });
-      const unknownRoot = unknownPanel.element as unknown as MiniEl;
-      assert.ok(unknownRoot.textContent.includes('待识别环境'));
-      assert.equal(unknownRoot.findAll((e) => e.tagName === 'SELECT').length, 0);
-      assert.equal(unknownRoot.textContent.includes('不伪造'), false);
-      assert.deepEqual(detectSensitiveSecrets(unknownPanel.getPromptText()), []);
-    } finally {
-      dom.restore();
-    }
+    const native = buildUniversalAgentConnectPrompt({ mode: 'sites', hasVerifiedNativeEntry: true });
+    assert.match(native, /优先检查当前环境的原生连接入口/);
   });
 });
 

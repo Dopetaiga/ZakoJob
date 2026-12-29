@@ -5,7 +5,6 @@ import {
   type JobCommand,
 } from '../../data/contract.ts';
 import { createAgendaSection } from '../components/agenda-section.ts';
-import { createAgentConnectionPanel } from '../components/agent-connection-guide.ts';
 import { createDesktopJobBoard } from '../components/desktop-job-card.ts';
 import { createFeedbackBanner } from '../components/feedback-banner.ts';
 import {
@@ -747,10 +746,10 @@ export function createJobBoardApp(
         ok: true,
         message: `已导出 ${outcome.backup.applications.length} 份岗位。`,
       };
-    } catch (err) {
+    } catch {
       return {
         ok: false,
-        message: err instanceof Error ? err.message : '导出备份失败。',
+        message: '导出备份失败，请重试。',
       };
     }
   };
@@ -794,10 +793,10 @@ export function createJobBoardApp(
         });
       }
       return { ok: false, message };
-    } catch (err) {
+    } catch {
       return {
         ok: false,
-        message: err instanceof Error ? err.message : '导入备份失败。',
+        message: '未确认是否导入，请刷新查看。',
       };
     }
   };
@@ -808,12 +807,8 @@ export function createJobBoardApp(
     onImport: handleImportBackup,
   });
 
-  const agentConnectionPanel = createAgentConnectionPanel({
-    mode: store.mode,
-  });
-
   const settingsDialog = createSettingsDialog({
-    sections: [backupPanel.element, agentConnectionPanel.element],
+    sections: [backupPanel.element],
     installGuide: {
       canPromptInstall: () => deferredInstallPrompt !== null,
       async onPromptInstall() {
@@ -824,7 +819,6 @@ export function createJobBoardApp(
       },
     },
     aboutOpenByDefault: false,
-    onClose: () => agentConnectionPanel.resetFeedback(),
   });
 
   const switchPage = (target: SchedulePageId): void => {

@@ -1,0 +1,7 @@
+/* 设置内的安装入口与备份操作也需保留手机触控范围。 */
+@media (max-width: 767px) {
+  .zj-settings-dialog :is(.zj-btn, .zj-icon-btn, .zj-about-links a) {
+    min-width: var(--zj-touch-target);
+    min-height: var(--zj-touch-target);
+  }
+}
