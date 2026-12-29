@@ -43,3 +43,103 @@
 .zj-mobile-board .zj-timeline:has(.zj-invitation-btn) .zj-step[data-kind="interview"]:not(:only-child) {
   max-width: min(176px, 65cqi);
 }
+
+@media (min-width: 768px) {
+  .zj-invitation-dialog {
+    width: min(600px, calc(100vw - 48px));
+    border-radius: var(--zj-radius-dialog);
+  }
+}
+
+.zj-invitation-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.zj-invitation-dialog .zj-dialog-heading {
+  margin-bottom: 8px;
+}
+
+.zj-invitation-body {
+  min-height: 0;
+  padding: 4px;
+  margin: 0 -4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.zj-invitation-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  color: var(--zj-muted);
+}
+
+.zj-invitation-job,
+.zj-invitation-location {
+  color: var(--zj-text);
+  font-weight: var(--zj-font-semibold);
+}
+
+.zj-invitation-job { font-size: 16px; }
+.zj-invitation-review { color: var(--zj-amber); }
+
+.zj-invitation-time {
+  font-size: var(--zj-time-size-desktop);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--zj-font-emphasis);
+  color: var(--zj-status-pending);
+}
+
+.zj-invitation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.zj-invitation-prep,
+.zj-invitation-text {
+  white-space: pre-wrap;
+  user-select: text;
+  line-height: 1.7;
+  margin-block: 12px;
+}
+
+.zj-invitation-prep {
+  border-left: 3px solid var(--zj-track);
+  padding-inline-start: 12px;
+}
+
+.zj-invitation-message {
+  border-top: 1px solid var(--zj-line);
+  margin-block: 12px;
+}
+
+.zj-invitation-message summary {
+  cursor: pointer;
+  padding-block: 12px;
+  min-height: var(--zj-touch-target);
+  font-weight: var(--zj-font-semibold);
+}
+
+.zj-invitation-body > .zj-btn {
+  margin-top: 16px;
+}
+
+@media (max-width: 767px) {
+  .zj-invitation-time { font-size: var(--zj-time-size-mobile); }
+  :is(.zj-invitation-dialog, .zj-dialog-step) :is(.zj-btn, .zj-form-select, .zj-form-input) {
+    min-height: var(--zj-touch-target);
+    min-width: var(--zj-touch-target);
+  }
+
+  .zj-dialog-step .zj-dialog-withdraw-btn {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
