@@ -238,4 +238,27 @@ it('登记与更正命令只允许面试声明布尔加试，拒绝自报状态�
   }
   assert.ok(validateJobCommand({ ...command, step: { kind: 'assessment', sameRound: true } }));
   assert.ok(validateJobCommand({ ...update, payload: { targetKind: 'offer', patch: { sameRound: true } } }));
+  const forged = { round: '二面', passedBy: { nodeId: 'other', previousStatus: 'pending' } };
+  assert.equal(logInterviewStep(first, first.version, forged).ok, false);
+  assert.equal(updateInterviewStep(first, first.version, 'first', forged).ok, false);
+  assert.ok(validateJobCommand({ ...command, passedBy: forged.passedBy }));
+  assert.ok(validateJobCommand({ ...update, payload: { ...update.payload, passedBy: forged.passedBy } }));
+});
+
+it('岗位命令不接受夹在原时间中的扩展，错误不包含私有原值', () => {
+  const target = { jobId: 'rounds', nodeId: 'one', expectedVersion: 2 };
+  const secret = 'https://meeting.invalid/private-fixture';
+  for (const scheduledAt of [
+    { ...originalTime, entryUrl: secret }, { ...nextDate, [secret]: true },
+    { ...originalTime, time: secret }, { ...nextDate, date: secret },
+  ]) {
+    for (const command of [
+      { ...target, kind: 'log-step', step: { kind: 'interview', round: '一面', scheduledAt } },
+      { ...target, kind: 'update-step', payload: { targetKind: 'interview', patch: { scheduledAt } } },
+    ]) {
+      const error = validateJobCommand(command);
+      assert.ok(error);
+      assert.doesNotMatch(error, /private-fixture/);
+    }
+  }
 });
