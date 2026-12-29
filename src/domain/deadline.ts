@@ -14,21 +14,38 @@ const SINGLE_PART_ZONES = new Set([
   'Turkey', 'UCT', 'UTC', 'Universal', 'W-SU', 'WET', 'Zulu',
 ]);
 
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** 同一时区共用格式化器，偏移量仍按各自日期计算。 */
+export function getTimeZoneFormatter(zone: unknown): Intl.DateTimeFormat | undefined {
+  // Intl 也接受数字偏移量和部分非 IANA 缩写。
+  if (typeof zone !== 'string' || (!zone.includes('/') && !SINGLE_PART_ZONES.has(zone))) return;
+  const cached = formatters.get(zone);
+  if (cached) return cached;
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone, calendar: 'iso8601', numberingSystem: 'latn', hourCycle: 'h23',
+      era: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    });
+    if (formatters.size >= 32) formatters.delete(formatters.keys().next().value!);
+    formatters.set(zone, formatter);
+    return formatter;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isValidIanaTimeZone(value: unknown): value is string {
+  return getTimeZoneFormatter(value) !== undefined;
+}
+
 /** 校验期限格式；通过时返回 null，否则返回可直接展示的问题说明。 */
 export function validateDeadline(deadline: Deadline): string | null {
   const issue = validateDeadlineFormat(deadline);
   if (issue || deadline.precision === 'date') return issue;
 
-  // Intl 也接受数字偏移量，写入时只允许命名时区。
-  const zone = deadline.timeZone;
-  if (typeof zone === 'string' && (zone.includes('/') || SINGLE_PART_ZONES.has(zone))) {
-    try {
-      new Intl.DateTimeFormat('en', { timeZone: zone });
-      return null;
-    } catch {
-      // 未知时区与缺失时区统一提示。
-    }
-  }
+  if (isValidIanaTimeZone(deadline.timeZone)) return null;
   return '具体时刻必须提供有效的 IANA 时区，例如 Asia/Shanghai。';
 }
 
