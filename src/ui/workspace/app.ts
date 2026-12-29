@@ -7,6 +7,7 @@ import {
 import { createAgendaSection } from '../components/agenda-section.ts';
 import { createDesktopJobBoard } from '../components/desktop-job-card.ts';
 import { createFeedbackBanner } from '../components/feedback-banner.ts';
+import { createInvitationPrivacyPanel } from '../components/invitation-privacy.ts';
 import {
   createJobDetailDialog,
   createJobFormDialog,
@@ -807,8 +808,11 @@ export function createJobBoardApp(
     onImport: handleImportBackup,
   });
 
+  const privacyPanel = store.mode === 'sites' ? createInvitationPrivacyPanel(store) : null;
   const settingsDialog = createSettingsDialog({
-    sections: [backupPanel.element],
+    sections: privacyPanel ? [backupPanel.element, privacyPanel.element] : [backupPanel.element],
+    onOpen: privacyPanel?.open,
+    onClose: privacyPanel?.close,
     installGuide: {
       canPromptInstall: () => deferredInstallPrompt !== null,
       async onPromptInstall() {

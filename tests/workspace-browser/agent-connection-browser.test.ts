@@ -9,6 +9,7 @@ import { after, before, describe, it } from 'node:test';
 import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { Miniflare } from 'miniflare';
 import { build, createServer, preview, type PreviewServer } from 'vite';
+import type { InvitationPolicy, InvitationPolicyCommand } from '../../src/data/contract.ts';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 const FICTIONAL_OWNER_ID = 'fictional-owner-guide-check-999';
@@ -263,6 +264,144 @@ describe('设置、导出隐私提示与独立安装引导页', () => {
       }
     });
   }
+
+  it('未验证能力时隐藏授权，失败可重试，迟到的旧权限不能覆盖新会话', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    const setting = page.getByRole('button', { name: '设置', exact: true });
+    const privacy = page.getByRole('region', { name: '隐私' });
+    let reads = 0;
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    const policy: InvitationPolicy = {
+      version: 1, mode: 'suggest', bound: false, available: false,
+      allowFields: false, allowMessage: false,
+    };
+    await page.route('**/api/board/invitation-policy', async route => {
+      const read = ++reads;
+      if (read === 1) return route.fulfill({ status: 503, json: { message: FICTIONAL_AGENT_TOKEN } });
+      if (read === 2) {
+        await delay;
+        return route.fulfill({ json: { policy: { ...policy, available: true, bound: true } } });
+      }
+      await route.fulfill({ json: { policy } });
+    });
+    try {
+      await page.goto(sitesBaseUrl + '?bound=true&allowMessage=true');
+      await page.getByRole('heading', { name: '还没有记录岗位' }).waitFor();
+      assert.equal(reads, 0);
+      await setting.click();
+      await privacy.getByText(/无法读取本站权限/).waitFor();
+      assertNoSecrets(await privacy.innerText());
+      const waiting = page.waitForRequest('**/api/board/invitation-policy');
+      await privacy.getByRole('button', { name: '重新读取权限' }).click();
+      await waiting;
+      await page.keyboard.press('Escape');
+      await setting.click();
+      await privacy.getByText('邀请写入不可用').waitFor();
+      const late = page.waitForResponse('**/api/board/invitation-policy');
+      release();
+      await (await late).finished();
+      await page.waitForLoadState('networkidle');
+      assert.equal(reads, 3);
+      assert.equal(await privacy.locator('input, select, button').count(), 0);
+      assert.match(await privacy.innerText(), /邀请写入不可用/);
+    } finally {
+      release();
+      await page.close();
+    }
+  });
+
+  it('授权冲突和丢回包时重读真实范围，不重放、不回显请求或错误文本', async () => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+    page.setDefaultTimeout(5000);
+    const privacy = page.getByRole('region', { name: '隐私' });
+    const fields = privacy.getByRole('checkbox', { name: '保存邀请资料' });
+    const message = privacy.getByRole('checkbox', { name: '保存邮件原文' });
+    const save = privacy.getByRole('button', { name: '保存隐私设置' });
+    const writes: InvitationPolicyCommand[] = [];
+    const policy: InvitationPolicy = {
+      version: 4, mode: 'direct', bound: true, available: true, allowFields: true, allowMessage: false,
+    };
+    await page.route('**/api/board/invitation-policy', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { policy } });
+      writes.push(route.request().postDataJSON());
+      policy.version++;
+      if (writes.length === 1) {
+        policy.allowFields = false;
+        return route.fulfill({ status: 409, json: {
+          status: 'rejected', failure: { reason: 'conflict', message: FICTIONAL_AGENT_TOKEN },
+        } });
+      }
+      policy.allowMessage = true;
+      await route.abort();
+    });
+    try {
+      await page.goto(sitesBaseUrl);
+      await page.getByRole('button', { name: '设置', exact: true }).click();
+      await fields.waitFor();
+      assert.equal(await fields.isChecked(), true);
+      assert.equal(await message.isChecked(), false);
+      await message.check();
+      await save.click();
+      await privacy.getByText(/本次修改未保存/).waitFor();
+      assert.equal(await fields.isChecked(), false);
+      assert.equal(await message.isChecked(), false);
+      assert.equal(await save.isDisabled(), true);
+      assertNoSecrets(await privacy.innerText());
+      await message.check();
+      await save.click();
+      await privacy.getByText(/未确认是否保存/).waitFor();
+      assert.equal(await fields.isChecked(), false);
+      assert.equal(await message.isChecked(), true);
+      assert.deepEqual(writes, [
+        { action: 'update', expectedVersion: 4, mode: 'direct', allowFields: true, allowMessage: true },
+        { action: 'update', expectedVersion: 5, mode: 'direct', allowFields: false, allowMessage: true },
+      ]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('关闭后迟到的绑定密钥不会在重开的设置里出现', async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    let attempts = 0;
+    const policy: InvitationPolicy = {
+      version: 0, mode: 'suggest', bound: false, available: true, allowFields: false, allowMessage: false,
+    };
+    await page.route('**/api/board/invitation-policy', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { policy } });
+      attempts++;
+      await delay;
+      policy.version = 1;
+      policy.bound = true;
+      await route.fulfill({ json: { status: 'confirmed', policy, credential: 'b'.repeat(64) } });
+    });
+    try {
+      await page.goto(sitesBaseUrl);
+      const setting = page.getByRole('button', { name: '设置', exact: true });
+      await setting.click();
+      const privacy = page.getByRole('region', { name: '隐私' });
+      const bind = privacy.getByRole('button', { name: '绑定专属助手' });
+      const request = page.waitForRequest(r => r.method() === 'PUT');
+      await bind.click();
+      await request;
+      assert.equal(await bind.isDisabled(), true);
+      await page.keyboard.press('Escape');
+      await setting.click();
+      await privacy.getByText(/正在读取/).waitFor();
+      release();
+      await privacy.getByText(/已绑定 · 仅建议/).waitFor();
+      assert.equal(await privacy.getByLabel('专属连接密钥').count(), 0);
+      assert.equal(attempts, 1);
+    } finally {
+      release();
+      await page.close();
+    }
+  });
 
   it('setup.html 与未知环境组件：展示四项组合与 L1–L5、320px 零溢出、剪贴板回退与直达看板', async () => {
     const context = await browser.newContext({

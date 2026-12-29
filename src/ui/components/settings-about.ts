@@ -479,6 +479,7 @@ export interface SettingsDialogOptions {
   sections?: readonly HTMLElement[];
   installGuide?: InstallGuideOptions;
   aboutOpenByDefault?: boolean;
+  onOpen?: () => void;
   onClose?: () => void;
 }
 
@@ -537,6 +538,7 @@ export function createSettingsDialog(
   dialog.append(heading, body, actions);
 
   const close = (): void => {
+    window.removeEventListener('pagehide', close);
     if (dialog.open) {
       dialog.close();
     }
@@ -567,11 +569,14 @@ export function createSettingsDialog(
       lastTrigger = trigger ?? null;
       if (!dialog.open) {
         dialog.showModal();
+        window.addEventListener('pagehide', close);
+        options.onOpen?.();
       }
       closeBtn.focus({ preventScroll: true });
     },
     close,
     destroy() {
+      if (dialog.open) close();
       closeBtn.removeEventListener('click', close);
       doneBtn.removeEventListener('click', close);
       dialog.removeEventListener('click', onBackdropClick);

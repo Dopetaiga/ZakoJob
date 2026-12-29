@@ -169,7 +169,7 @@ const SETUP_ENVIRONMENTS = {
   },
   sites: {
     badge: '私有站点 · D1',
-    description: '用站主账号登录原站点。按实测选择原生 MCP、通用 MCP、受限 HTTP 接口或人工预填。仅在专属身份和提交环境可核实时，站主可在「设置 → 隐私」分别允许保存邀请资料、邮件原文。两项默认关闭。',
+    description: '用站主账号登录原站点。按实测选择原生 MCP、通用 MCP、受限 HTTP 接口或人工预填。仅在专属身份和提交环境可核实时，站主可在「设置 → 隐私」分别允许保存邀请资料、邮件原文。两项默认关闭。绑定后所有助手默认仅建议。密钥仅提供一次，请存入可信助手的安全凭据区。',
   },
   unknown: {
     badge: '待识别环境',
@@ -461,7 +461,7 @@ export function mountSetupPage(container: HTMLElement, buildMode?: string): void
       const l2 = el('li');
       l2.append('同步与构建：', el('span', undefined, '先运行 '), el('code', 'zj-setup-inline-code', 'npm run sites:sync -- --dry-run --json'), el('span', undefined, ' 判定 '), el('code', 'zj-setup-inline-code', 'backupRequired'), el('span', undefined, '（重要数据建议先备份），再同步并 '), el('code', 'zj-setup-inline-code', 'npm run build:sites'), el('span', undefined, '。'));
       const l3 = el('li');
-      l3.append('安全边界：', el('span', undefined, '只读 '), el('code', 'zj-setup-inline-code', 'OWNER_USER_ID'), el('span', undefined, ' 与可选 '), el('code', 'zj-setup-inline-code', 'AGENT_API_TOKEN'), el('span', undefined, '，绝不把 project_id 或凭据写入仓库或指令。'));
+      l3.append('仅在部署环境设置 ', el('code', 'zj-setup-inline-code', 'OWNER_USER_ID'), '。通用 MCP 和 HTTP 需要独立的 ', el('code', 'zj-setup-inline-code', 'AGENT_API_TOKEN'), '。原生 MCP 需站点启用并实测。勿把凭据写入仓库或指令。');
       ul.append(l1, l2, l3);
       return ul;
     })(),
