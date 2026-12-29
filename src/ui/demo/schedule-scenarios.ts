@@ -1,7 +1,7 @@
 /**
- * 扎口Job · view-job-schedule 十场景虚构样例数据集（与真实存储完全隔离）。
+ * 扎口Job · 日程与邀请虚构样例数据集（与真实存储完全隔离）。
  *
- * 固定样例基准日期为 2026-11-27（周五），对应 view-job-schedule/design.md 列出之十种场景。
+ * 固定样例基准日期为 2026-11-27（周五）。
  * 全部分配虚构公司与职位名称，不含任何私人数据。
  */
 import {
@@ -18,12 +18,15 @@ import {
   type TimeZoneName,
 } from '../../domain/index.ts';
 import { dispatchCreateJobCommand, dispatchJobCommand } from '../../data/commands.ts';
+import { invitationState } from '../../data/invitations.ts';
+import { createDemoInvitations } from './invitation-samples.ts';
 import {
   BACKUP_FORMAT,
   BACKUP_VERSION,
   defaultBoardPreferences,
   type BoardPreferences,
   type CommandOutcome,
+  type InvitationDetail,
   type JobBoardStore,
   type LogStepPayload,
 } from '../../data/contract.ts';
@@ -38,6 +41,7 @@ const TZ: TimeZoneName = 'Asia/Shanghai';
 
 export type ScheduleScenarioId =
   | 'dense-month'
+  | 'invitations'
   | 'sparse'
   | 'same-day-multi'
   | 'same-job-same-day'
@@ -52,10 +56,11 @@ export interface ScheduleScenarioDef {
   readonly id: ScheduleScenarioId;
   readonly label: string;
   readonly createJobs: () => Job[];
+  readonly createInvitations?: () => InvitationDetail[];
 }
 
-function dt(date: string, time: string): Deadline {
-  return { precision: 'datetime', date, time, timeZone: TZ };
+function dt(date: string, time: string, timeZone: TimeZoneName = TZ): Deadline {
+  return { precision: 'datetime', date, time, timeZone };
 }
 
 function dOnly(date: string): Deadline {
@@ -77,6 +82,7 @@ interface SpecStepInterview {
   readonly kind: 'interview';
   readonly round: string;
   readonly status?: 'pending' | 'done';
+  readonly sameRound?: boolean;
   readonly scheduledAt?: Deadline;
 }
 
@@ -186,6 +192,59 @@ function buildDomainJob(spec: JobFixtureSpec): Job {
 
 function buildJobs(specs: readonly JobFixtureSpec[]): Job[] {
   return orderJobList(specs.map(buildDomainJob));
+}
+
+/** 版式对照与日程共用固定岗位、节点 ID。邀请资料由隔离存储单独提供。 */
+function createInvitationJobs(): Job[] {
+  return buildJobs([
+    {
+      id: 'v04-cloud',
+      company: '云舟智算',
+      position: '分布式训练平台与异构计算基础设施研发工程师',
+      location: '上海',
+      starred: true,
+      steps: [
+        { kind: 'applied' },
+        { kind: 'assessment', deadline: dOnly('2026-11-19'), completed: true },
+        { kind: 'interview', round: '一面', status: 'done', scheduledAt: dt('2026-11-20', '09:30') },
+        { kind: 'interview', round: '二面', status: 'done', scheduledAt: dt('2026-11-23', '15:00', 'Asia/Tokyo') },
+        { kind: 'interview', round: '三面', scheduledAt: dt('2026-11-25', '09:00', 'Europe/London') },
+        { kind: 'interview', round: '四面', scheduledAt: dt('2026-11-26', '18:00', 'America/Los_Angeles') },
+      ],
+    },
+    {
+      id: 'v04-pair',
+      company: '云舟智算',
+      position: '推理引擎工程师',
+      steps: [
+        { kind: 'interview', round: '技术面', scheduledAt: dt(SCHEDULE_DEMO_TODAY, '13:30') },
+        { kind: 'interview', round: '技术面', sameRound: true, scheduledAt: dt(SCHEDULE_DEMO_TODAY, '16:30') },
+      ],
+    },
+    {
+      id: 'v04-link', company: '', position: '', postingUrl: 'https://jobs.example.com/p/42', steps: [],
+    },
+    {
+      id: 'v04-single', company: '墨石智能', position: '前端工程师',
+      steps: [{ kind: 'interview', round: '一面', scheduledAt: dOnly('2026-11-28') }],
+    },
+    {
+      id: 'v04-plain', company: '星尘数据', position: '数据分析师',
+      steps: [{ kind: 'applied' }, { kind: 'interview', round: '一面', scheduledAt: dt('2026-11-30', '14:00') }],
+    },
+    {
+      id: 'v04-completed', company: '栖原软件', position: '测试开发工程师',
+      steps: [{ kind: 'interview', round: '二面', status: 'done', scheduledAt: dt('2026-11-24', '10:30') }],
+    },
+    {
+      id: 'v04-offer', company: '拾光数据', position: '产品设计师',
+      steps: [{ kind: 'oc' }, { kind: 'offer', replyDeadline: dt('2026-11-29', '18:00') }],
+    },
+    {
+      id: 'v04-ended', company: '白鹭智驾', position: '视觉算法工程师', outcome: 'declinedByUser',
+      steps: [{ kind: 'interview', round: '一面', scheduledAt: dt(SCHEDULE_DEMO_TODAY, '15:30') }],
+    },
+  ]);
 }
 
 function createSparseJobs(): Job[] {
@@ -650,6 +709,7 @@ function createDenseMonthJobs(): Job[] {
 
 export const SCHEDULE_SCENARIOS: readonly ScheduleScenarioDef[] = [
   { id: 'dense-month', label: '十余岗位密集月', createJobs: createDenseMonthJobs },
+  { id: 'invitations', label: '面试邀请', createJobs: createInvitationJobs, createInvitations: createDemoInvitations },
   { id: 'sparse', label: '稀疏周', createJobs: createSparseJobs },
   { id: 'same-day-multi', label: '多岗位同日', createJobs: createSameDayMultiJobs },
   { id: 'same-job-same-day', label: '同岗同日', createJobs: createSameJobSameDayJobs },
@@ -671,18 +731,26 @@ export function resolveScheduleScenario(rawId: string | null | undefined): Sched
 /**
  * 完全隔离的内存存储适配器：支持真实岗位卡与弹窗的所有领域命令，不读写 IndexedDB、localStorage 或服务端 API。
  */
-export function createIsolatedDemoStore(initialJobs: Job[]): JobBoardStore {
-  let jobs: Job[] = orderJobList([...initialJobs]);
+export function createIsolatedDemoStore(initialJobs: Job[], initialInvitations: InvitationDetail[] = []): JobBoardStore {
+  let jobs: Job[] = orderJobList(structuredClone(initialJobs));
+  const invitations = structuredClone(initialInvitations);
   let prefs: BoardPreferences = defaultBoardPreferences();
 
   return {
     // 演示存储与 IndexedDB 行为一致（本地写完即确认），不使用 Sites 网络模式。
     mode: 'indexeddb',
     async listJobs() {
-      return { ok: true, value: orderJobList(jobs) };
+      return { ok: true, value: structuredClone(jobs) };
     },
     async getJob(jobId) {
-      return { ok: true, value: jobs.find((j) => j.id === jobId) ?? null };
+      return { ok: true, value: structuredClone(jobs.find((j) => j.id === jobId) ?? null) };
+    },
+    async listInvitationStates() {
+      return { ok: true, value: invitations.map(invitationState) };
+    },
+    async getInvitation(jobId, nodeId) {
+      const detail = invitations.find(item => item.jobId === jobId && item.nodeId === nodeId);
+      return { ok: true, value: structuredClone(detail ?? null) };
     },
     async submitJobCommand(cmd): Promise<CommandOutcome> {
       // 命令执行统一复用数据层的分发函数，避免在演示台复制领域动作路由。

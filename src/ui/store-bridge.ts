@@ -27,6 +27,8 @@ export function domainNodeToCardStep(node: FlowNode): JobStep {
         kind: 'interview',
         roundLabel: node.round,
         status: node.status === 'done' ? 'completed' : 'pending',
+        ...(node.passedBy ? { passedBy: node.passedBy } : {}),
+        ...(node.sameRound ? { sameRound: true } : {}),
         scheduledAt: deadlineToStepTime(node.scheduledAt),
       };
     case 'oc':
@@ -74,6 +76,7 @@ export function addStepInputToLogPayload(input: AddStepInput): LogStepPayload {
       return {
         kind: 'interview',
         round: input.roundLabel,
+        ...(input.sameRound ? { sameRound: true } : {}),
         ...(input.scheduledAt
           ? { scheduledAt: stepTimeToDeadline(input.scheduledAt) }
           : {}),
@@ -92,6 +95,7 @@ export function addStepInputToLogPayload(input: AddStepInput): LogStepPayload {
 
 export function addStepInputToUpdatePayload(
   input: AddStepInput,
+  preservePass = false,
 ): UpdateStepPayload | null {
   switch (input.kind) {
     case 'assessment':
@@ -107,7 +111,8 @@ export function addStepInputToUpdatePayload(
         targetKind: 'interview',
         patch: {
           round: input.roundLabel,
-          status: input.status === 'completed' ? 'done' : 'pending',
+          ...(!preservePass ? { status: input.status === 'completed' ? 'done' : 'pending' } : {}),
+          ...(input.sameRound !== undefined ? { sameRound: input.sameRound } : {}),
           scheduledAt: input.scheduledAt
             ? stepTimeToDeadline(input.scheduledAt) ?? null
             : null,

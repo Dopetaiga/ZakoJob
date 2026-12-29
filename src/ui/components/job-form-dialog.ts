@@ -12,6 +12,7 @@ import {
 import { createIcon } from '../icons.ts';
 import type { CreateJobPrefill } from '../prefill.ts';
 import { handleFocusTrapTab } from '../focus.ts';
+import { createStepInvitationButton } from './invitation-button.ts';
 import type { JobBoardCallbacks, JobCardData, JobDetailsDraft } from '../types.ts';
 
 export type JobFormSubmitPayload =
@@ -75,8 +76,7 @@ export function createJobFormDialog(
 
   const hint = document.createElement('p');
   hint.className = 'zj-dialog-hint';
-  hint.textContent =
-    '可只粘贴招聘链接先收藏，或填写公司与职位名建档；也可一并填写地点、薪资与 JD。';
+  hint.textContent = '填写招聘链接，或公司和职位。';
 
   const makeField = (
     labelText: string,
@@ -85,7 +85,8 @@ export function createJobFormDialog(
     const label = document.createElement('label');
     label.className = 'zj-form-field';
     const span = document.createElement('span');
-    span.textContent = labelText;
+    span.textContent = labelText.split('（')[0]!;
+    if (span.textContent !== labelText) inputEl.setAttribute('aria-label', labelText);
     label.append(span, inputEl);
     return label;
   };
@@ -119,14 +120,14 @@ export function createJobFormDialog(
   salaryInput.className = 'zj-form-input';
   salaryInput.name = 'salary';
   salaryInput.type = 'text';
-  salaryInput.placeholder = '例如：300 元/天 或 25k×15';
+  salaryInput.placeholder = '300 元/天或 25k×15';
   salaryInput.autocomplete = 'off';
 
   const jdInput = document.createElement('textarea');
   jdInput.className = 'zj-form-textarea';
   jdInput.name = 'jd';
   jdInput.rows = 5;
-  jdInput.placeholder = '可选：粘贴岗位要求摘要（纯文本）';
+  jdInput.placeholder = '粘贴岗位要求';
 
   const locationField = makeField('地点（可选）', locationInput);
   const salaryField = makeField('薪资（可选）', salaryInput);
@@ -519,11 +520,20 @@ export function createJobDetailDialog(callbacks?: JobBoardCallbacks): JobDetailD
       const editable = isEditableStepKind(step.kind);
       const canWithdraw = step === job.steps.at(-1) && callbacks?.onRemoveLatestStep;
       if ((editable || canWithdraw) && callbacks?.onRequestEditStep) {
-        history.append(button(
+        const edit = button(
           `edit-${step.id}`,
           `${label} · ${editable ? '编辑' : '操作'}`,
           () => callbacks.onRequestEditStep?.(job, step),
-        ));
+        );
+        const invitation = createStepInvitationButton(job, step, callbacks);
+        if (invitation) {
+          const row = document.createElement('div');
+          row.className = 'zj-history-invitation';
+          row.append(edit, invitation);
+          history.append(row);
+        } else {
+          history.append(edit);
+        }
       } else {
         const row = document.createElement('span');
         row.textContent = label;

@@ -1,0 +1,45 @@
+.zj-invitation-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--zj-touch-target);
+  height: var(--zj-touch-target);
+  border-radius: var(--zj-radius-control);
+  color: var(--zj-accent);
+}
+
+.zj-invitation-btn:is(:hover, :focus-visible) {
+  background: var(--zj-subtle);
+}
+
+.zj-invitation-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: var(--zj-touch-target);
+  margin-top: 8px;
+}
+
+.zj-invitation-check input {
+  flex: none;
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--zj-accent);
+}
+
+.zj-history-invitation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.zj-mobile-board .zj-step:only-child:has(.zj-invitation-btn) .zj-step-btn {
+  flex: 1;
+}
+
+.zj-mobile-board .zj-timeline:has(.zj-invitation-btn) .zj-step[data-kind="interview"]:not(:only-child) {
+  max-width: min(176px, 65cqi);
+}

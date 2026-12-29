@@ -30,7 +30,7 @@ import type {
   MobileHistoryMode,
   MobileMenuContainer,
 } from '../types';
-import { createCompanyGroupElement, createJobIdentity } from './job-identity.ts';
+import { createCompanyGroupElement, createJobIdentity, getJobIdentityLabel } from './job-identity.ts';
 import { createEmptyBoardState } from './empty-state';
 import {
   createCardActionsGroup,
@@ -420,6 +420,8 @@ export function createMobileJobBoard(
       onOpenOutcomeMenu: () => toggleMenu('outcome'),
       className: 'zj-mobile-actions',
     });
+    actionGroup.setAttribute('role', 'group');
+    actionGroup.setAttribute('aria-label', `${getJobIdentityLabel(job)}的操作`);
 
     const foot = document.createElement('div');
     foot.className = 'zj-mobile-foot';

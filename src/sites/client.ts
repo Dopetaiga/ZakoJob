@@ -33,6 +33,11 @@ import {
   type ImportOutcome,
   type JobBoardStore,
   type JobCommand,
+  type InvitationCommand,
+  type InvitationDetail,
+  type InvitationPolicy,
+  type InvitationPolicyOutcome,
+  type InvitationState,
   type PreferencesOutcome,
   type PreferencesPatch,
   type ReadResult,
@@ -110,7 +115,7 @@ export function createSitesJobBoard(options: SitesJobBoardOptions): Promise<JobB
   }
 
   async function send(path: string, init: RequestInit): Promise<Response> {
-    return doFetch(joinUrl(apiBaseUrl, path), init);
+    return doFetch(joinUrl(apiBaseUrl, path), { cache: 'no-store', redirect: 'error', ...init });
   }
 
   function sendFailedRead(): StorageReadFailure {
@@ -149,6 +154,104 @@ export function createSitesJobBoard(options: SitesJobBoardOptions): Promise<JobB
       preferences: defaultBoardPreferences(),
     });
     return decoded.ok ? decoded.backup.applications : null;
+  }
+
+  async function submitCommand(path: string, command: JobCommand | InvitationCommand): Promise<CommandOutcome> {
+    // 发送前预检：确定断网才能报告「未保存」。
+    try {
+      requireOnline();
+    } catch {
+      return {
+        status: 'rejected',
+        failure: { reason: 'invalidInput', message: sendFailedMessage() },
+      };
+    }
+    let response: Response;
+    try {
+      response = await send(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(command),
+      });
+    } catch {
+      // 请求已发出：无法判断是否提交，不做事后探测。
+      return { status: 'unconfirmed' };
+    }
+    const body = await parseJson<CommandOutcome & ErrorBody>(response);
+    if (!response.ok) {
+      // 处理前的明确拒绝（鉴权、配置、请求体不合法）必然未提交 → 未保存。
+      if (isDefiniteDenial(response, body)) {
+        return {
+          status: 'rejected',
+          failure: {
+            reason: 'invalidInput',
+            message: denialMessage(body, '站点拒绝了本次操作，请重新登录站点或联系实例所有者。'),
+          },
+        };
+      }
+      // 业务拒绝由服务端以 200 + rejected 表达；其余（通用 5xx 等）按未确认。
+      return { status: 'unconfirmed' };
+    }
+    if (body?.status === 'rejected' && isPlainObject(body.failure) && typeof body.failure.reason === 'string') {
+      return body;
+    }
+    if (
+      body &&
+      body.status === 'confirmed' &&
+      isPlainObject(body.job)
+    ) {
+      // 确认结构还须携带通过校验的岗位记录；缺 job 或结构异常时不视作确认。
+      const jobs = validateServerJobs([body.job]);
+      if (jobs && jobs[0]?.id === command.jobId) {
+        return { status: 'confirmed', job: jobs[0]! };
+      }
+    }
+    // 成功状态但缺少有效确认结构：可能已提交，按未确认处理。
+    return { status: 'unconfirmed' };
+  }
+
+  const policyPath = '/api/board/invitation-policy';
+
+  function parsePolicy(value: unknown): InvitationPolicy | undefined {
+    if (!isPlainObject(value)) return;
+    const { version, available, bound, allowFields, allowMessage, mode } = value;
+    if (typeof version === 'number' && Number.isSafeInteger(version) && version >= 0 &&
+        typeof available === 'boolean' && typeof bound === 'boolean' &&
+        typeof allowFields === 'boolean' && typeof allowMessage === 'boolean' &&
+        (mode === 'direct' || mode === 'suggest' || mode === 'confirm')) {
+      return { version, available, bound, allowFields, allowMessage, mode };
+    }
+  }
+
+  function isState(row: unknown): row is InvitationState {
+    return isPlainObject(row) && typeof row.jobId === 'string' && typeof row.nodeId === 'string' &&
+      (row.entryStatus === 'none' || row.entryStatus === 'active' || row.entryStatus === 'review');
+  }
+
+  function isDetail(row: unknown): row is InvitationDetail {
+    return isPlainObject(row) && isState(row) && isPlainObject(row.fields) &&
+      Object.values(row.fields).every(value => typeof value === 'string') &&
+      isPlainObject(row.sources) && Array.isArray(row.messages) &&
+      row.messages.every(message => isPlainObject(message) && typeof message.text === 'string' &&
+        typeof message.eventId === 'string' && Array.isArray(message.links) &&
+        message.links.every(link => isPlainObject(link) && typeof link.href === 'string' && typeof link.label === 'string'));
+  }
+
+  async function readPrivate<T>(
+    path: string, parse: (body: Record<string, unknown>) => T | undefined, target?: { jobId: string; nodeId: string },
+  ): Promise<ReadResult<T>> {
+    try {
+      requireOnline();
+      const response = await send(path, target ? {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(target),
+      } : { method: 'GET' });
+      const body = response.ok ? await parseJson<Record<string, unknown>>(response) : null;
+      const value = body ? parse(body) : undefined;
+      if (value !== undefined) return { ok: true, value };
+    } catch {
+      // 详情读取失败不能被误判为已删除。
+    }
+    return { ok: false, failure: { reason: 'unavailable', message: '暂时无法读取邀请信息，请重试。' } };
   }
 
   const store: JobBoardStore = {
@@ -210,57 +313,46 @@ export function createSitesJobBoard(options: SitesJobBoardOptions): Promise<JobB
       return { ok: true, value: jobs[0]! };
     },
 
-    async submitJobCommand(command: JobCommand): Promise<CommandOutcome> {
-      // 发送前预检：确定断网才能报告「未保存」。
+    submitJobCommand: command => submitCommand('/api/board/commands', command),
+    submitInvitation: command => submitCommand('/api/board/invitations', command),
+
+    listInvitationStates: () => readPrivate('/api/board/invitations', body => {
+      const rows = body.states;
+      if (!Array.isArray(rows) || !rows.every(isState)) return undefined;
+      return rows.map(({ jobId, nodeId, entryStatus }) => ({ jobId, nodeId, entryStatus }));
+    }),
+
+    getInvitation: (jobId, nodeId) => readPrivate('/api/board/invitations/detail', body => {
+      const row = body.detail;
+      if (row === null) return null;
+      if (isDetail(row) && row.jobId === jobId && row.nodeId === nodeId) return row;
+      return undefined;
+    }, { jobId, nodeId }),
+
+    getInvitationPolicy: () => readPrivate(policyPath, body => parsePolicy(body.policy)),
+
+    async saveInvitationPolicy(command): Promise<InvitationPolicyOutcome> {
+      if (isOffline()) return { status: 'failed', message: sendFailedMessage() };
       try {
-        requireOnline();
-      } catch {
-        return {
-          status: 'rejected',
-          failure: { reason: 'invalidInput', message: sendFailedMessage() },
-        };
-      }
-      let response: Response;
-      try {
-        response = await send('/api/board/commands', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(command),
+        const response = await send(policyPath, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command),
         });
+        const body = await parseJson<Record<string, unknown>>(response);
+        if (isDefiniteDenial(response, body)) return { status: 'failed', message: '站点拒绝了本次授权，请重新登录核对。' };
+        if (body?.status === 'rejected' && isPlainObject(body.failure) &&
+            typeof body.failure.reason === 'string' && typeof body.failure.message === 'string') {
+          return { status: 'rejected', failure: { reason: body.failure.reason, message: body.failure.message } };
+        }
+        const policy = parsePolicy(body?.policy);
+        if (response.ok && body?.status === 'confirmed' && policy && policy.version === command.expectedVersion + 1) {
+          if (command.action !== 'bind') return { status: 'confirmed', policy };
+          if (policy.bound && typeof body.credential === 'string' && /^[a-f0-9]{64}$/.test(body.credential)) {
+            return { status: 'confirmed', policy, credential: body.credential };
+          }
+        }
       } catch {
-        // 请求已发出：无法判断是否提交，不做事后探测。
-        return { status: 'unconfirmed' };
+        // 站主先重读授权。绑定密钥只显示一次，回包丢失时不可自动重新绑定。
       }
-      const body = await parseJson<CommandOutcome & ErrorBody>(response);
-      if (!response.ok) {
-        // 处理前的明确拒绝（鉴权、配置、请求体不合法）必然未提交 → 未保存。
-        if (isDefiniteDenial(response, body)) {
-          return {
-            status: 'rejected',
-            failure: {
-              reason: 'invalidInput',
-              message: denialMessage(body, '站点拒绝了本次操作，请重新登录站点或联系实例所有者。'),
-            },
-          };
-        }
-        // 业务拒绝由服务端以 200 + rejected 表达；其余（通用 5xx 等）按未确认。
-        return { status: 'unconfirmed' };
-      }
-      if (body?.status === 'rejected' && isPlainObject(body.failure) && typeof body.failure.reason === 'string') {
-        return body;
-      }
-      if (
-        body &&
-        body.status === 'confirmed' &&
-        isPlainObject(body.job)
-      ) {
-        // 确认结构还须携带通过校验的岗位记录；缺 job 或结构异常时不视作确认。
-        const jobs = validateServerJobs([body.job]);
-        if (jobs && jobs[0]?.id === command.jobId) {
-          return { status: 'confirmed', job: jobs[0]! };
-        }
-      }
-      // 成功状态但缺少有效确认结构：可能已提交，按未确认处理。
       return { status: 'unconfirmed' };
     },
 

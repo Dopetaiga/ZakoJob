@@ -56,6 +56,26 @@ const CREATE_COMMAND: JobCommand = {
 
 const OFFLINE = { isOffline: () => false };
 
+it('邀请读取按场次隔离，不缓存或跟随重定向，异常响应不可冒充已删除或已绑定', async () => {
+  const state = { jobId: 'job', nodeId: 'node', entryStatus: 'active' };
+  const detail = { ...state, fields: { entryUrl: 'https://meet.example.test/123' }, sources: {}, messages: [] };
+  const policy = { version: 1, available: true, bound: true, allowFields: false, allowMessage: false, mode: 'suggest' };
+  const { fetch, calls } = fetchStub((path, init) => {
+    assert.equal(init?.cache, 'no-store');
+    assert.equal(init.redirect, 'error');
+    if (path.endsWith('/detail')) return jsonResponse({ detail });
+    if (path.endsWith('/invitations')) return jsonResponse({ states: [detail] });
+    return jsonResponse({ status: 'confirmed', policy });
+  });
+  const store = await createSitesJobBoard({ apiBaseUrl: '', fetch, ...OFFLINE });
+  assert.deepEqual(await store.listInvitationStates!(), { ok: true, value: [state] });
+  assert.deepEqual(await store.getInvitation!('job', 'node'), { ok: true, value: detail });
+  assert.equal((await store.getInvitation!('job', 'other')).ok, false);
+  assert.deepEqual(await store.getInvitationPolicy!(), { ok: true, value: policy });
+  assert.equal((await store.saveInvitationPolicy!({ action: 'bind', expectedVersion: 0 })).status, 'unconfirmed');
+  assert.equal(calls.length, 5);
+});
+
 it('错误的响应记录与列表类型不能覆盖当前看板', async () => {
   for (const value of ['unavailable', { jobs: null }]) {
     const { fetch } = fetchStub(() => jsonResponse(value));
