@@ -80,7 +80,7 @@ GET /api/agent/schedule?fromDate=2027-01-08&toDate=2027-01-09&activeOnly=true
 
 - 200 `confirmed` 表示查询或本次提交成功。200 `alreadyRecorded` 返回已核实的当前记录，不递增版本。重复来源先核实稳定事件 ID 和事实。转发改变了 ID 时，唯一且完整相同的具体安排可辅助核实，面试还须有明确一致的轮次。仅同名、仅同日或无时间不足以合并。用户撤回或丢失原件标识后无法保证绝对防重。
 - 409 `needsConfirmation` 带 `reason`、`candidates`。例如 `ended` 提供三种选择，`profileConflict` 给出 `differences`，`previousMismatch` 表示旧安排已变化，`possibleDuplicate` 表示无法排除重复。交用户在网页核对。
-- `rejected` 看 `failure.reason`。400 输入无效，403 未授权或批次，409 `versionConflict` 须重读并核实是否仍适用。超时或回包丢失按 `unconfirmed` 处理，先读取岗位和节点，无法确认时通知用户。
+- `rejected` 看 `failure.reason`。400 输入无效，403 未授权或批次。涉及候选匹配或跨岗位查重时，提交前会核对整板的岗位 ID 和版本，其他岗位同时更新也可能返回 409 `versionConflict`。请重读并核实该通知是否仍适用。超时或回包丢失按 `unconfirmed` 处理，先读取岗位和节点，无法确认时通知用户。
 - 删除命令数组和 `{"commands":[...]}`。即使只有一项也会整批返回 403，零执行。旧单条 `create-job`、`update-profile`、`log-step` 服从相同限制。旧 `update-step` 只保留单时间字段并须在顶层补 `previous`，建议改用 `reschedule_step`。禁止撤回、设置或清除结果、星标、标记已面或完成、清空、覆盖、偏好、权限和备份操作。自报确认不会放宽权限。
 
 ## 人工预填
