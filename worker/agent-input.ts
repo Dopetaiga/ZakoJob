@@ -1,0 +1,186 @@
+/** Agent 协议只接受白名单字段，嵌套的资料、进展和时间同样严格校验。 */
+import { validateDeadline, type Deadline, type JobProfile } from '../src/domain/index.ts';
+import type { LogStepPayload } from '../src/data/contract.ts';
+
+type Fields = Record<string, unknown>;
+export type AgentStep = Exclude<LogStepPayload, { kind: 'interview' }>
+  | { kind: 'interview'; round?: string; scheduledAt?: Deadline };
+
+export class AgentInputError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+function requireFields(value: unknown, allowed: string[]): asserts value is Fields {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new AgentInputError('请提交单个参数对象。');
+  }
+  if (Object.keys(value).some(key => !allowed.includes(key))) {
+    throw new AgentInputError('含有未授权字段，不能通过确认标记、状态或其他参数扩大权限。', 403);
+  }
+}
+
+function requireText(value: unknown): asserts value is string {
+  if (typeof value !== 'string' || !value.trim()) throw new AgentInputError('标识和文本必须为非空字符串。');
+}
+
+function requireVersion(value: unknown): asserts value is number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new AgentInputError('请提供读取到的正整数版本。');
+  }
+}
+
+function requireBoolean(value: unknown): asserts value is boolean {
+  if (typeof value !== 'boolean') throw new AgentInputError('开关只接受 true 或 false。');
+}
+
+function requireUrl(value: unknown): asserts value is string {
+  requireText(value);
+  if (URL.canParse(value)) {
+    const url = new URL(value);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return;
+  }
+  throw new AgentInputError('请提供不含账号和密码的完整 HTTP(S) 招聘链接。');
+}
+
+function requireProfile(value: unknown): asserts value is JobProfile {
+  requireFields(value, ['company', 'position', 'postingUrl', 'location', 'salary', 'jobDescription']);
+  if (!Object.keys(value).length) throw new AgentInputError('请提供岗位资料。');
+  for (const text of Object.values(value)) requireText(text);
+  if ('postingUrl' in value) requireUrl(value.postingUrl);
+}
+
+function requireDeadline(value: unknown): asserts value is Deadline {
+  requireFields(value, ['precision', 'date', 'time', 'timeZone']);
+  requireText(value.date);
+  if (value.precision === 'datetime') {
+    requireText(value.time);
+    if (typeof value.timeZone !== 'string') throw new AgentInputError('具体时刻须提供 IANA 时区。');
+  } else if (value.precision !== 'date' || 'time' in value || 'timeZone' in value) {
+    throw new AgentInputError('请选择 date 或 datetime，纯日期不能附带时刻和时区。');
+  }
+  const issue = validateDeadline(value as Deadline);
+  if (issue) throw new AgentInputError(issue);
+}
+
+function requireStep(step: unknown): asserts step is AgentStep {
+  requireFields(step, ['kind', 'deadline', 'round', 'scheduledAt', 'replyDeadline']);
+  switch (step.kind) {
+    case 'interview':
+      requireFields(step, ['kind', 'round', 'scheduledAt']);
+      if ('round' in step) requireText(step.round);
+      if ('scheduledAt' in step) requireDeadline(step.scheduledAt);
+      break;
+    case 'assessment':
+      requireFields(step, ['kind', 'deadline']);
+      if ('deadline' in step) requireDeadline(step.deadline);
+      break;
+    case 'offer':
+      requireFields(step, ['kind', 'replyDeadline']);
+      if ('replyDeadline' in step) requireDeadline(step.replyDeadline);
+      break;
+    case 'applied':
+    case 'oc':
+      requireFields(step, ['kind']);
+      break;
+    default: throw new AgentInputError('不支持的进展。');
+  }
+}
+
+export interface Progress {
+  jobId?: string;
+  company?: string;
+  position?: string;
+  postingUrl?: string;
+  expectedVersion?: number;
+  createIfMissing?: boolean;
+  newJobId?: string;
+  nodeId: string;
+  step: AgentStep;
+}
+
+export function parseProgress(args: unknown): Progress {
+  requireFields(args, ['jobId', 'company', 'position', 'postingUrl', 'expectedVersion',
+    'createIfMissing', 'newJobId', 'nodeId', 'step']);
+  for (const key of ['jobId', 'company', 'position', 'newJobId']) {
+    if (key in args) requireText(args[key]);
+  }
+  if ('postingUrl' in args) requireUrl(args.postingUrl);
+  if ('expectedVersion' in args) requireVersion(args.expectedVersion);
+  if ('createIfMissing' in args) requireBoolean(args.createIfMissing);
+  requireText(args.nodeId);
+  requireStep(args.step);
+  return args as unknown as Progress;
+}
+
+export function parseCreate(args: unknown) {
+  requireFields(args, ['jobId', 'input']);
+  requireText(args.jobId);
+  requireProfile(args.input);
+  return { jobId: args.jobId, input: args.input };
+}
+
+export function parseUpdate(args: unknown) {
+  requireFields(args, ['jobId', 'expectedVersion', 'patch']);
+  requireText(args.jobId);
+  requireVersion(args.expectedVersion);
+  requireProfile(args.patch);
+  return { jobId: args.jobId, expectedVersion: args.expectedVersion, patch: args.patch };
+}
+
+export function parseReschedule(args: unknown) {
+  requireFields(args, ['jobId', 'expectedVersion', 'nodeId', 'previous', 'when']);
+  const { jobId, expectedVersion, nodeId, previous, when } = args;
+  requireText(jobId);
+  requireVersion(expectedVersion);
+  requireText(nodeId);
+  if (previous !== null) requireDeadline(previous);
+  requireDeadline(when);
+  return { jobId, expectedVersion, nodeId, previous, when };
+}
+
+export function parseJobId(args: unknown) {
+  requireFields(args, ['jobId']);
+  requireText(args.jobId);
+  return args.jobId;
+}
+
+export function parseSearch(args: unknown) {
+  requireFields(args, ['company', 'position', 'url', 'query', 'includeEnded']);
+  for (const key of ['company', 'position', 'query']) {
+    if (key in args) requireText(args[key]);
+  }
+  if ('url' in args) requireUrl(args.url);
+  if ('includeEnded' in args) requireBoolean(args.includeEnded);
+  return args as { company?: string; position?: string; query?: string; url?: string; includeEnded?: boolean };
+}
+
+export function parseSchedule(args: unknown) {
+  requireFields(args, ['kind', 'fromDate', 'toDate', 'activeOnly']);
+  if ('kind' in args && !['all', 'interview', 'deadline'].includes(args.kind as string)) {
+    throw new AgentInputError('日程类型只接受 all、interview 或 deadline。');
+  }
+  for (const key of ['fromDate', 'toDate']) {
+    if (key in args) requireDeadline({ precision: 'date', date: args[key] });
+  }
+  if ('activeOnly' in args) requireBoolean(args.activeOnly);
+  const filter = args as { kind?: 'all' | 'interview' | 'deadline'; fromDate?: string; toDate?: string; activeOnly?: boolean };
+  if (filter.fromDate && filter.toDate && filter.fromDate > filter.toDate) {
+    throw new AgentInputError('起始日期不能晚于结束日期。');
+  }
+  return filter;
+}
+
+/** 旧 update-step 只保留带原值的单字段改期，服务端仍须核对实际节点类型。 */
+export function parseLegacyReschedule(args: unknown) {
+  requireFields(args, ['jobId', 'expectedVersion', 'nodeId', 'previous', 'payload']);
+  const { payload, ...rest } = args;
+  requireFields(payload, ['targetKind', 'patch']);
+  const { targetKind, patch } = payload;
+  const field = targetKind === 'interview' ? 'scheduledAt'
+    : targetKind === 'assessment' ? 'deadline' : targetKind === 'offer' ? 'replyDeadline' : null;
+  if (!field) throw new AgentInputError('只允许改期。', 403);
+  requireFields(patch, [field]);
+  return { ...parseReschedule({ ...rest, when: patch[field] }), targetKind };
+}

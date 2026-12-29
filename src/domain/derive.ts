@@ -2,6 +2,20 @@
 
 import type { FlowNode, Job } from './types.ts';
 
+const interviewRounds: readonly string[] = ['一面', '二面', '三面', '四面', '五面', '终面', '加面'];
+
+/** 同名和自定义面试逐场计数，跳轮取最高进度，撤回或改名后以现有流程重算。 */
+export function inferNextInterviewRound(flow: readonly FlowNode[]): string {
+  let count = 0;
+  let highest = 0;
+  for (const node of flow) {
+    if (node.kind !== 'interview') continue;
+    count += 1;
+    highest = Math.max(highest, interviewRounds.indexOf(node.round.trim()) + 1);
+  }
+  return interviewRounds[Math.max(count, highest)] ?? '加面';
+}
+
 /** 最新进展取自最后登记的流程节点；仅收藏时为 null。 */
 export function getLatestFlowNode(job: Job): FlowNode | null {
   return job.flow.at(-1) ?? null;

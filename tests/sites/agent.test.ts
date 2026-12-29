@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBoardInstance, type BoardInstance } from './helpers.ts';
+import type { Job } from '../../src/domain/index.ts';
 
 const TOKEN = 'agent-token-with-s-and-backslash\\value';
 let enabled: BoardInstance;
@@ -26,6 +27,30 @@ async function postCommand(instance: BoardInstance, body: unknown): Promise<Resp
     },
     body: JSON.stringify(body),
   });
+}
+
+async function submit(command: unknown, status = 200) {
+  const response = await postCommand(enabled, command);
+  const result = await response.json();
+  assert.equal(response.status, status, JSON.stringify(result));
+  return result;
+}
+
+async function ownerCommand(command: unknown) {
+  const response = await fetch(enabled.baseUrl + '/api/board/commands', {
+    method: 'POST',
+    headers: { 'oai-authenticated-user-id': enabled.ownerId, 'Content-Type': 'application/json' },
+    body: JSON.stringify(command),
+  });
+  const result = await response.json();
+  assert.equal(result.status, 'confirmed');
+  return result;
+}
+
+async function readJob(id: string) {
+  const response = await agentFetch(enabled, '/api/agent/jobs/' + encodeURIComponent(id));
+  assert.equal(response.status, 200);
+  return (await response.json()).job as Job;
 }
 
 test.before(async () => {
@@ -74,13 +99,13 @@ test('Agent 无 Cookie 与站点身份头即可读取完整岗位及单条版本
   assert.equal(create.status, 200);
   assert.equal((await create.json() as { status: string }).status, 'confirmed');
 
-  const ended = await postCommand(enabled, {
+  const ended = await ownerCommand({
     kind: 'record-outcome',
     jobId: 'agent-job-read',
     expectedVersion: 1,
     status: 'closedByEmployer',
   });
-  assert.equal((await ended.json() as { status: string }).status, 'confirmed');
+  assert.equal(ended.status, 'confirmed');
 
   const list = await agentFetch(enabled, '/api/agent/jobs');
   assert.equal(list.status, 200);
@@ -116,71 +141,55 @@ test('Agent health 与最小路由面不暴露偏好和备份', async () => {
   }
 });
 
-test('Agent 单条与批量命令复用岗位命令校验、版本冲突与稳定节点 ID', async () => {
-  const createdResponse = await postCommand(enabled, {
-    kind: 'create-job',
-    jobId: 'agent-job-write',
-    input: { company: '邮件公司', position: '后端工程师' },
-  });
-  assert.equal(createdResponse.status, 200);
-  const created = await createdResponse.json() as { status: string };
-  assert.equal(created.status, 'confirmed');
+test('批次、未授权命令、自报确认和嵌套越权均整次拒绝，网页保留手动操作', async () => {
+  const jobId = 'agent-job-write';
+  const create = { kind: 'create-job', jobId, input: { company: '邮件公司', position: '后端工程师' } };
+  for (const body of [[create], { commands: [create] }, [create, { kind: 'set-star' }]]) {
+    const response = await postCommand(enabled, body);
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).failure.reason, 'batchForbidden');
+    assert.equal(await readJob(jobId), null);
+  }
+  const created = await submit(create);
+  const args = { jobId, expectedVersion: 1 };
+  const star = { ...args, kind: 'set-star', starred: true };
+  for (const body of [
+    star, { ...args, kind: 'record-outcome', status: 'closedByEmployer' },
+    { ...args, kind: 'clear-outcome' }, { ...args, kind: 'remove-latest-step', expectedLastNodeId: 'n' },
+    { ...args, kind: 'update-profile', patch: { location: '上海' }, confirmed: true },
+    { ...args, kind: 'update_job', patch: { location: '上海', starred: true } },
+    { ...args, kind: 'record_progress', nodeId: 'n', step: { kind: 'interview', status: 'done' } },
+    { ...args, kind: 'log-step', nodeId: 'n', step: { kind: 'assessment', completed: true } },
+    { ...args, kind: 'update-step', nodeId: 'n', payload: { targetKind: 'interview', patch: { status: 'pending' } } },
+    { ...args, kind: 'update-step', nodeId: 'n', payload: { targetKind: 'assessment', patch: { completed: true } } },
+    { ...create, jobId: 'bad', input: { ...create.input, flow: [] } },
+  ]) {
+    assert.equal((await submit(body, 403)).failure.reason, 'forbidden');
+  }
+  assert.deepEqual(await readJob(jobId), created.job);
+  assert.equal((await ownerCommand(star)).job.starred, true);
+});
 
-  const batchResponse = await postCommand(enabled, {
-    commands: [
-      {
-        kind: 'log-step',
-        jobId: 'agent-job-write',
-        expectedVersion: 1,
-        nodeId: 'node-message-id-123',
-        step: {
-          kind: 'interview',
-          round: '二面',
-          scheduledAt: { precision: 'date', date: '2026-12-11' },
-        },
-      },
-      {
-        kind: 'set-star',
-        jobId: 'agent-job-write',
-        expectedVersion: 2,
-        starred: true,
-      },
-    ],
-  });
-  assert.equal(batchResponse.status, 200);
-  const batch = await batchResponse.json() as { status: string; outcomes: Array<{ status: string }> };
-  assert.equal(batch.status, 'batch');
-  assert.deepEqual(batch.outcomes.map((outcome) => outcome.status), ['confirmed', 'confirmed']);
-
-  const resent = await postCommand(enabled, {
-    kind: 'log-step',
-    jobId: 'agent-job-write',
-    expectedVersion: 2,
-    nodeId: 'node-message-id-123',
-    step: { kind: 'interview', round: '二面' },
-  });
-  const resentOutcome = await resent.json() as { status: string; failure?: { reason: string } };
-  assert.equal(resentOutcome.status, 'rejected');
-  assert.equal(resentOutcome.failure?.reason, 'versionConflict');
-
-  const duplicateAtCurrentVersion = await postCommand(enabled, {
-    kind: 'log-step',
-    jobId: 'agent-job-write',
-    expectedVersion: 3,
-    nodeId: 'node-message-id-123',
-    step: { kind: 'interview', round: '二面' },
-  });
-  const duplicateOutcome = await duplicateAtCurrentVersion.json() as { status: string; failure?: { reason: string } };
-  assert.equal(duplicateOutcome.status, 'rejected');
-  assert.equal(duplicateOutcome.failure?.reason, 'invalidInput');
-
-  const final = await agentFetch(enabled, '/api/agent/jobs/agent-job-write');
-  const job = (await final.json() as { job: { version: number; starred: boolean; flow: Array<{ id: string; scheduledAt?: { precision: string } }> } }).job;
-  assert.equal(job.version, 3);
-  assert.equal(job.starred, true);
-  assert.equal(job.flow.length, 1);
-  assert.equal(job.flow[0]?.id, 'node-message-id-123');
-  assert.equal(job.flow[0]?.scheduledAt?.precision, 'date');
+test('补空缺保留原值，整次拒绝清空，覆盖差异交站主核对', async () => {
+  const jobId = 'profile';
+  const input = { company: '示例', position: '产品', salary: '20k' };
+  await submit({ kind: 'create_job', jobId, input });
+  const args = { kind: 'update_job', jobId, expectedVersion: 1 };
+  for (const position of ['', '   ', null]) {
+    assert.equal((await submit({ ...args, patch: { location: '上海', position } }, 400)).status, 'rejected');
+  }
+  const review = await submit({ ...args, patch: { salary: '50k', location: '上海' } }, 409);
+  assert.equal(review.status, 'needsConfirmation');
+  assert.equal(review.reason, 'profileConflict');
+  assert.deepEqual(review.differences, [{ field: 'salary', current: '20k', proposed: '50k' }]);
+  assert.deepEqual((await readJob(jobId)).profile, input);
+  const patch = { location: '上海' };
+  const filled = await submit({ ...args, kind: 'update-profile', patch });
+  assert.deepEqual(filled.job.profile, { ...input, ...patch });
+  assert.equal(filled.job.version, 2);
+  assert.equal((await submit({ ...args, patch }, 409)).failure.reason, 'versionConflict');
+  assert.equal((await submit({ ...args, expectedVersion: 2, patch })).status, 'alreadyRecorded');
+  assert.equal((await readJob(jobId)).version, 2);
 });
 
 test('浏览器 Board API 仍要求原有站主身份与同源写入保护', async () => {

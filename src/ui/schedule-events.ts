@@ -8,6 +8,7 @@
  * 期限类节点即使已过期也保留，由 active 与状态说明其有效性。
  */
 
+import { listJobSchedule, type Deadline, type FlowNode, type JobScheduleFilter } from '../domain/index.ts';
 import type { JobCardData, JobStep, StepTimeValue } from './types.ts';
 
 export interface ScheduleEvent {
@@ -23,113 +24,59 @@ export interface ScheduleEvent {
   date: string;
   /** 具体时刻 HH:mm；只填日期时缺省，不自动补零点。 */
   time?: string;
+  timeZone?: string;
   /** 是否计入有效安排：沿用近期安排规则，已结束申请与已完成节点为 false。 */
   active: boolean;
   /** 节点状态的明确说明：待面试／已面／待完成／已完成／答复期限。 */
   status: string;
 }
 
-interface DatedNode {
-  stepId: string;
-  label: string;
-  status: string;
-  /** 已完成或已面：不再计入有效安排。 */
-  settled: boolean;
-  time: StepTimeValue;
-}
-
-/** 有效性沿用近期安排规则：跟进中的岗位才计入有效安排。 */
-function isJobActive(job: JobCardData): boolean {
-  return job.result === null;
-}
-
-/** 抽取节点上有明确日期的时间值；待定或无日期返回 null。 */
-function getDatedTime(time: StepTimeValue | undefined): StepTimeValue | null {
-  if (!time || typeof time.date !== 'string' || !time.date.trim()) {
-    return null;
+/** 旧展示数据可能缺少时区，保持原精度，不推断设备时区。 */
+function readDeadline(value?: StepTimeValue): Deadline | undefined {
+  if (!value) return;
+  if (value.precision === 'datetime' && value.time) {
+    return { ...value, precision: 'datetime', time: value.time };
   }
-  return time;
+  return { precision: 'date', date: value.date };
 }
 
-function collectDatedNode(step: JobStep): DatedNode | null {
+export function cardStepToFlowNode(step: JobStep): FlowNode {
   switch (step.kind) {
-    case 'interview': {
-      const time = getDatedTime(step.scheduledAt);
-      if (!time) {
-        return null;
-      }
-      const pending = step.status === 'pending';
+    case 'interview':
       return {
-        stepId: step.id,
-        label: step.roundLabel.trim() || '面试',
-        status: pending ? '待面试' : '已面',
-        settled: !pending,
-        time,
+        id: step.id, kind: 'interview', round: step.roundLabel,
+        status: step.status === 'completed' ? 'done' : 'pending',
+        scheduledAt: readDeadline(step.scheduledAt),
       };
-    }
-    case 'assessment': {
-      const time = getDatedTime(step.deadline);
-      if (!time) {
-        return null;
-      }
+    case 'assessment':
       return {
-        stepId: step.id,
-        label: '笔试 / 测评',
-        status: step.completed ? '已完成' : '待完成',
-        settled: step.completed,
-        time,
+        id: step.id, kind: 'assessment', completed: step.completed,
+        deadline: readDeadline(step.deadline),
       };
-    }
-    case 'written_offer': {
-      const time = getDatedTime(step.deadline);
-      if (!time) {
-        return null;
-      }
-      return {
-        stepId: step.id,
-        label: '书面 Offer',
-        status: '答复期限',
-        settled: false,
-        time,
-      };
-    }
+    case 'written_offer':
+      return { id: step.id, kind: 'offer', replyDeadline: readDeadline(step.deadline) };
     default:
-      // 已投递与 OC 节点没有业务日期，只保留流程位置。
-      return null;
+      return step;
   }
 }
 
-/**
- * 把已读取的岗位卡投影为跨岗位日程事件。
- * 输出保持输入的岗位顺序与节点顺序，日历和时间线视图据此再按日期组织。
- * 期限类节点（笔试截止、答复期限）即使过期也保留，active 与 status 表明其状态；
- * 已结束申请的所有安排 active 均为 false，仍可从视图定位回原岗位。
- */
 export function listScheduleEvents(
   jobs: readonly JobCardData[],
+  filter?: JobScheduleFilter,
 ): ScheduleEvent[] {
-  const events: ScheduleEvent[] = [];
-
-  for (const job of jobs) {
-    const jobActive = isJobActive(job);
-    for (const step of job.steps) {
-      const dated = collectDatedNode(step);
-      if (!dated) {
-        continue;
-      }
-      events.push({
-        jobId: job.id,
-        stepId: dated.stepId,
-        company: job.company,
-        position: job.position,
-        label: dated.label,
-        date: dated.time.date,
-        ...(dated.time.time ? { time: dated.time.time } : {}),
-        active: jobActive && !dated.settled,
-        status: dated.status,
-      });
-    }
-  }
-
-  return events;
+  return jobs.flatMap(job => {
+    const entries = listJobSchedule([{
+      id: job.id, profile: { company: job.company, position: job.position },
+      version: job.version, starred: job.starred, flow: job.steps.map(cardStepToFlowNode),
+      outcome: job.result === null ? null : {
+        status: job.result === 'rejected' ? 'closedByEmployer' : 'declinedByUser',
+      },
+    }], filter);
+    return entries.map(({ jobId, nodeId, label, when, active, status }) => ({
+      jobId, stepId: nodeId, company: job.company, position: job.position,
+      label, date: when.date, active, status,
+      ...(when.precision === 'datetime' ? { time: when.time } : {}),
+      ...(when.precision === 'datetime' && when.timeZone ? { timeZone: when.timeZone } : {}),
+    }));
+  });
 }
