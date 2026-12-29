@@ -526,12 +526,12 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
 
         if (tc.expectedZone) {
           assert.ok(copied.includes(tc.expectedZone), `${tc.name} 应带出设备时区: ${copied}`);
-          assert.match(copied, /非来源时区授权/);
+          assert.match(copied, /仅供显示和核对/);
         } else {
           assert.match(copied, /未检出/);
-          assert.match(copied, /勿猜测/);
+          assert.match(copied, /指定的默认值.*先问我/);
         }
-        assert.match(copied, /源时区.*直接保留/);
+        assert.match(copied, /保留.*来源时区/);
         assert.match(copied, /UTC/);
         for (const forbidden of tc.forbiddenTokens) {
           assert.equal(copied.includes(forbidden), false, `${tc.name} 不得包含 ${forbidden}`);

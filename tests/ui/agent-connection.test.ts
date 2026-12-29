@@ -422,8 +422,9 @@ describe('3.3 通用指令脱敏、去查询/片段与无自由文本拼接', ()
       deviceTimeZone: 'Asia/Shanghai',
     });
     assert.ok(shanghaiPrompt.includes('Asia/Shanghai'));
-    assert.match(shanghaiPrompt, /显示.*非来源时区授权/);
-    assert.match(shanghaiPrompt, /源时区.*直接保留/);
+    assert.match(shanghaiPrompt, /仅供显示和核对/);
+    assert.match(shanghaiPrompt, /保留.*来源时区/);
+    assert.match(shanghaiPrompt, /安装时的分支或提交/);
     assert.match(shanghaiPrompt, /UTC/);
     assert.equal(shanghaiPrompt.includes('Europe/London'), false);
     assert.deepEqual(detectSensitiveSecrets(shanghaiPrompt), []);
@@ -433,7 +434,7 @@ describe('3.3 通用指令脱敏、去查询/片段与无自由文本拼接', ()
       deviceTimeZone: 'America/New_York',
     });
     assert.ok(nyPrompt.includes('America/New_York'));
-    assert.match(nyPrompt, /非来源时区授权/);
+    assert.match(nyPrompt, /仅供显示和核对/);
     assert.deepEqual(detectSensitiveSecrets(nyPrompt), []);
 
     const missingPrompt = buildUniversalAgentConnectPrompt({
@@ -441,8 +442,8 @@ describe('3.3 通用指令脱敏、去查询/片段与无自由文本拼接', ()
       deviceTimeZone: null,
     });
     assert.match(missingPrompt, /未检出/);
-    assert.match(missingPrompt, /源时区.*直接保留/);
-    assert.match(missingPrompt, /勿猜测/);
+    assert.match(missingPrompt, /保留.*来源时区/);
+    assert.match(missingPrompt, /指定的默认值.*先问我/);
     assert.deepEqual(detectSensitiveSecrets(missingPrompt), []);
 
     for (const unsafeTz of ['CST', '+08', '+08:00', 'Mars/Olympus']) {

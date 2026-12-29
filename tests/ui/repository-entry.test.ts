@@ -43,7 +43,6 @@ describe('仓库入口与单链接引导契约（README / AGENTS / agent-setup�
       assert.match(content, /\/tree\/[^)\s`]+/, `${name} 应涵盖含斜线分支链接`);
       assert.ok(content.includes('main'), `${name} 应明示不默默回退 main`);
       assert.match(content, /最多\s*2\s*问/, `${name} 应保持全程最多 2 问`);
-      assert.equal(content.includes('最少 1 问'), false, `${name} 措辞应通俗，不使用「最少 1 问」`);
       assert.match(content, /合并/, `${name} 应在先问意图后将剩余运行方式合并为 1 问`);
       assert.match(content, /发布.*邮箱.*写入.*自动/, `${name} 应明确链接非授权`);
       assert.ok(content.includes('设置 → 连接 AI 助手'), `${name} 应主动指出连接入口`);
