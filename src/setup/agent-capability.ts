@@ -4,6 +4,8 @@
  * 纯逻辑模块，无 DOM 依赖，不绑定厂商名单，供设置面板与 /setup.html 共用。
  */
 
+import { isValidIanaTimeZone } from '../domain/index.ts';
+
 export const REPO_URL = 'https://github.com/Dopetaiga/ZakoJob';
 
 export type InstanceRuntimeMode = 'indexeddb' | 'sites' | 'unknown';
@@ -363,24 +365,6 @@ export function evaluateAgentCapabilityReport(
 }
 
 /**
- * 校验有效 IANA 时区名（仅接受被 Intl 支持的规范字符串，拒绝空值与非法文本）。
- */
-export function isValidIanaTimeZone(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const trimmed = value.trim();
-  if (!trimmed || trimmed !== value || trimmed.length > 64) return false;
-  if (!/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(trimmed)) return false;
-  try {
-    const resolved = new Intl.DateTimeFormat('en-US', {
-      timeZone: trimmed,
-    }).resolvedOptions().timeZone;
-    return typeof resolved === 'string' && resolved.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * 仅从当前运行环境的可信 Intl 接口读取设备 IANA 时区，绝不从 URL 或邮件拼接。
  */
 export function detectBrowserTimeZone(): string | null {
@@ -410,10 +394,10 @@ function buildTimeZoneCueLine(
   const trustedTz = isValidIanaTimeZone(deviceTimeZone) ? deviceTimeZone : null;
   if (trustedTz) {
     return mode === 'unknown'
-      ? `时区线索：设备时区 ${trustedTz}（仅作显示/核对参考，非来源时区授权）；有明确通知时保留源时间与时区，未知环境勿猜测，勿套用助手 UTC 或站点默认时区，不明先确认。`
-      : `时区线索：设备时区 ${trustedTz}（仅作显示/核对参考，非来源时区授权）；有明确通知时保留源时间与时区，勿套用助手 UTC 或站点默认时区，不明先确认。`;
+      ? `显示时区线索：${trustedTz}（仅作显示/核对参考，非来源时区授权）；通知带可验证源时区时直接保留，不重复问我；仅时区不明且无已确认默认值时再问，未知环境勿猜测，勿套用助手 UTC 或站点时区。`
+      : `显示时区线索：${trustedTz}（仅作显示/核对参考，非来源时区授权）；通知带可验证源时区时直接保留，不重复问我；仅时区不明且无已确认默认值时再问，勿套用助手 UTC 或站点时区。`;
   }
-  return '时区未检出：请先向我确认有效 IANA 时区；有明确通知时保留源时间与时区，勿猜测或套用助手 UTC/站点默认时区。';
+  return '未检出显示时区：通知带可验证源时区时直接保留，不重复问我；仅时区不明且无已确认默认值时再向我确认有效 IANA 时区，勿猜测或套用助手 UTC/站点时区。';
 }
 
 /**

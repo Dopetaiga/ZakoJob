@@ -206,7 +206,6 @@ export function createAgentConnectionPanel(
   const root = document.createElement('section');
   root.className = 'zj-settings-section zj-agent-connect';
   root.dataset.instanceMode = mode;
-  root.dataset.deviceTimezone = deviceTimeZone ?? 'unknown';
   root.setAttribute('aria-label', '连接 AI 助手');
 
   const details = document.createElement('details');

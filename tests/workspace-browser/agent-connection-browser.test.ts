@@ -446,40 +446,49 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
     }
   });
 
-  it('浏览器实测可信 Intl 设备时区线索：上海、纽约与缺失检测，且忽略 URL 伪造时区', async () => {
+  it('浏览器实测可信 Intl 设备时区线索：上海、纽约与缺失/不安全检测，直接核验复制内容并忽略 URL 伪造时区', async () => {
     const cases: ReadonlyArray<{
       name: string;
       timezoneId: string;
-      breakIntl?: boolean;
+      overrideIntlZone?: string;
       decoyQuery: string;
-      expectedAttr: string;
-      expectedInPrompt: string;
-      forbiddenInPrompt: string;
+      expectedZone?: string;
+      forbiddenTokens: readonly string[];
     }> = [
       {
         name: '上海',
         timezoneId: 'Asia/Shanghai',
         decoyQuery: '?tz=Europe/London#tz=Pacific/Auckland',
-        expectedAttr: 'Asia/Shanghai',
-        expectedInPrompt: '设备时区 Asia/Shanghai（仅作显示/核对参考，非来源时区授权）',
-        forbiddenInPrompt: 'Europe/London',
+        expectedZone: 'Asia/Shanghai',
+        forbiddenTokens: ['Europe/London', 'Pacific/Auckland'],
       },
       {
         name: '纽约',
         timezoneId: 'America/New_York',
         decoyQuery: '?timeZone=Asia/Tokyo#America/Los_Angeles',
-        expectedAttr: 'America/New_York',
-        expectedInPrompt: '设备时区 America/New_York（仅作显示/核对参考，非来源时区授权）',
-        forbiddenInPrompt: 'Asia/Tokyo',
+        expectedZone: 'America/New_York',
+        forbiddenTokens: ['Asia/Tokyo', 'America/Los_Angeles'],
       },
       {
         name: '缺失检测',
         timezoneId: 'Asia/Shanghai',
-        breakIntl: true,
+        overrideIntlZone: '',
         decoyQuery: '?tz=Europe/Berlin#Asia/Shanghai',
-        expectedAttr: 'unknown',
-        expectedInPrompt: '时区未检出：请先向我确认有效 IANA 时区',
-        forbiddenInPrompt: 'Europe/Berlin',
+        forbiddenTokens: ['Europe/Berlin', 'Asia/Shanghai'],
+      },
+      {
+        name: '拒绝缩写 CST',
+        timezoneId: 'Asia/Shanghai',
+        overrideIntlZone: 'CST',
+        decoyQuery: '?tz=CST',
+        forbiddenTokens: ['CST', 'Asia/Shanghai'],
+      },
+      {
+        name: '拒绝偏移 +08',
+        timezoneId: 'Asia/Shanghai',
+        overrideIntlZone: '+08',
+        decoyQuery: '?tz=%2B08',
+        forbiddenTokens: ['+08', 'Asia/Shanghai'],
       },
     ];
 
@@ -489,12 +498,13 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
         timezoneId: tc.timezoneId,
         permissions: ['clipboard-read', 'clipboard-write'],
       });
-      if (tc.breakIntl) {
+      if (tc.overrideIntlZone !== undefined) {
+        const fakeZone = JSON.stringify(tc.overrideIntlZone);
         await context.addInitScript(`(() => {
           const orig = Intl.DateTimeFormat.prototype.resolvedOptions;
           Intl.DateTimeFormat.prototype.resolvedOptions = function () {
             const opts = orig.call(this);
-            return Object.assign({}, opts, { timeZone: '' });
+            return Object.assign({}, opts, { timeZone: ${fakeZone} });
           };
         })()`);
       }
@@ -509,22 +519,22 @@ describe('3.3 / 3.4 真实浏览器验证：设置内连接 AI 助手与安装�
         await page.locator('[data-action="open-settings"]').click();
         const section = page.locator('dialog[open] .zj-agent-connect');
         await section.waitFor();
-        assert.equal(
-          await section.getAttribute('data-device-timezone'),
-          tc.expectedAttr,
-          `${tc.name} 场景 data-device-timezone 不符`,
-        );
 
         await section.locator('[data-action="toggle-agent-connect"]').click();
         await section.locator('[data-action="copy-agent-connect-prompt"]').click();
         const copied = await page.evaluate(() => navigator.clipboard.readText());
-        assert.ok(copied.includes(tc.expectedInPrompt), `${tc.name} 缺少预期时区线索: ${copied}`);
-        assert.ok(copied.includes('有明确通知时保留源时间与时区'));
-        assert.ok(copied.includes('UTC'));
-        assert.equal(copied.includes(tc.forbiddenInPrompt), false, `${tc.name} 不得拼接 URL 伪造时区`);
-        if (tc.breakIntl) {
-          assert.equal(copied.includes('Asia/Shanghai'), false, '缺失检测场景不得回退硬编码时区');
-          assert.ok(copied.includes('勿猜测'));
+
+        if (tc.expectedZone) {
+          assert.ok(copied.includes(tc.expectedZone), `${tc.name} 应带出设备时区: ${copied}`);
+          assert.match(copied, /非来源时区授权/);
+        } else {
+          assert.match(copied, /未检出/);
+          assert.match(copied, /勿猜测/);
+        }
+        assert.match(copied, /源时区.*直接保留/);
+        assert.match(copied, /UTC/);
+        for (const forbidden of tc.forbiddenTokens) {
+          assert.equal(copied.includes(forbidden), false, `${tc.name} 不得包含 ${forbidden}`);
         }
         assertNoSecrets(copied);
         assert.equal(errors.length, 0, errors.join('; '));
