@@ -34,8 +34,9 @@ function checkProtocol(request: Request, id: RpcId, method: string, params: Reco
   const nameHeader = request.headers.get('Mcp-Name');
   const meta = params._meta;
   const bodyVersion = isObject(meta) ? meta['io.modelcontextprotocol/protocolVersion'] : undefined;
-  const modern = version === MODERN || bodyVersion !== undefined;
-  if ((modern && (!version || version !== bodyVersion || !methodHeader)) ||
+  const modern = version === MODERN || bodyVersion !== undefined || methodHeader !== null || nameHeader !== null;
+  if ((modern && (!version || !methodHeader)) ||
+      (bodyVersion !== undefined && version !== bodyVersion) ||
       (methodHeader !== null && methodHeader !== method) ||
       (modern && method === 'tools/call' && !nameHeader) ||
       (nameHeader !== null && (method !== 'tools/call' || decodeName(nameHeader) !== params.name))) {
@@ -46,7 +47,8 @@ function checkProtocol(request: Request, id: RpcId, method: string, params: Reco
       requested: version, supported: [MODERN, ...LEGACY],
     });
   }
-  if (modern && (!isObject(meta) || !isObject(meta['io.modelcontextprotocol/clientCapabilities']))) {
+  if (modern && (bodyVersion !== MODERN || !isObject(meta) ||
+      !isObject(meta['io.modelcontextprotocol/clientCapabilities']))) {
     return rpcError(id, -32602, 'Invalid request metadata');
   }
   return null;

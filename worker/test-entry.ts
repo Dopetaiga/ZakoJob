@@ -9,6 +9,7 @@
  */
 
 import { applyBoardMigrations } from './db-migrations.ts';
+import { routeMcpRequest } from './mcp-routes.ts';
 import { handleBoardRequest, type BoardRequestOptions } from './routes.ts';
 
 /** 测试标记：命令已提交但掐断响应，让客户端得到「未确认是否保存」。 */
@@ -47,7 +48,10 @@ const worker = {
       ...(faults ? { faults } : {}),
     };
 
-    const result = await handleBoardRequest(request, env.DB, options);
+    const mcp = routeMcpRequest(request, env);
+    const result = mcp
+      ? { handled: true, response: await mcp }
+      : await handleBoardRequest(request, env.DB, options);
     if (!result.handled) {
       return new Response('未找到资源。', { status: 404 });
     }

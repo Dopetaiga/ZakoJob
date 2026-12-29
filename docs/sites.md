@@ -42,9 +42,39 @@ npm run build:sites
 3. 用 `deploy_private_site_version` 重新部署刚保存的版本，让环境变量生效。
 4. 登录后打开 `/api/board/jobs`。新站返回 `{"jobs":[]}` 即可开始使用。
 
-如需外部邮件 Agent 直接读取和登记岗位，可在 Sites 部署环境另行设置 `AGENT_API_TOKEN`，随后重新部署使配置生效。使用高熵随机值，并仅保存在部署平台的环境变量管理器与受信任的 Agent Secret 存储中；不要写入 `.env`、源码、仓库 Issue、邮件或 URL。接口只开放岗位读取与标准岗位命令，不提供偏好或备份访问。详见[多 Agent 邮件同步剧本](agent-mail-sync.md)。
+只在网页手动管理时，到这一步即可。需要让当前 Agent 连接本站时，按下面的条件选择一种入口。邮件来源、触发与写入策略见[邮件同步剧本](agent-mail-sync.md)。
 
 如果要从本地版迁入数据，先[导入备份](../README.md#备份与迁移)，再添加新岗位。可以在电脑上给一个岗位加星，然后在手机上刷新同一站点，确认星标出现。
+
+## 可选的 Agent 连接
+
+每个实例独立授权。三种入口共用同一套受限操作，站主仍可在网页手动管理岗位。
+
+| 入口 | 部署条件 | 每次请求的身份 |
+| --- | --- | --- |
+| HTTP `/api/agent/*` | 设置 `OWNER_USER_ID` 和 `AGENT_API_TOKEN` | 独立的 `Authorization: Bearer <token>` |
+| 通用 MCP `POST /api/agent/mcp` | 与 HTTP 共用上述两项配置 | 同一 Bearer，网页登录身份不能替代 |
+| Sites 原生 MCP `POST /mcp` | 仅限可信身份注入的私有实例，另需站主显式启用 | 平台注入的 `oai-authenticated-user-id` 必须等于本站 `OWNER_USER_ID`，Bearer 不能替代 |
+
+**通用连接**。使用 HTTPS 和高熵随机令牌。仅在部署平台环境变量管理器与受信任的 Agent Secret 存储中保存，禁止写入源码、URL、日志或连接指令。设置、轮换或移除后重新部署。私有平台若另有访问控制，先核实宿主能通过平台验证并把应用的 Bearer 传给 Worker。切勿为接入放宽站点访问范围。
+
+**原生连接默认关闭**。站主明确授权后，先在隔离实例完成以下核对。
+
+1. 确认平台会验证访问者、覆盖外部传入的身份头并阻止绕过平台直达 Worker。用该实例的 `/api/session` 绑定站主。无法确认可信注入时保持关闭。
+2. 仅在目标部署副本的 `.openai/hosting.json` 将 `"mcp"` 加入 `capabilities` 数组，保留其他配置。这项声明用于平台发现和连接插件。另在该实例的部署环境设置 `SITES_MCP_ENABLED=true`，让 Worker 接受原生请求，并按站点流程发布。只配置站主或声明能力时，Worker 仍返回 `503 SITES_MCP_DISABLED`。开关只控制原生入口，开启后仍逐次验证站主。
+3. 在当前实例的原生插件里验证发现、查询和授权范围。缺少身份返回 401，其他用户返回 403。关闭时停止后台任务，移除开关并重新部署，按需取消托管声明和插件授权。同步源码会保留目标托管配置。
+
+两条 MCP 路径均使用单条 JSON-RPC POST，响应为 JSON，无服务端会话。采用 [2026-07-28 发现协议](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) 的客户端可发送 `server/discover`，按 [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) 携带请求元数据、版本和方法头，调用工具时还要带匹配的 `Mcp-Name`。兼容 [旧版握手](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) 的客户端使用 `initialize`、`notifications/initialized`。随后用 `tools/list` 获取参数结构，`tools/call` 每次执行一项。请求带有 `Origin` 时必须与本站同源。独立 GET 事件流返回 405。
+
+- 读取可用 `search_jobs`、`get_job`、`get_schedule`。保存可用 `create_job`、`update_job`（仅补空缺）、`record_progress`、`reschedule_step`。不提供批量、撤回、结果、星标、标记完成、偏好或备份操作。原生站主身份也受此限制。
+- 工具的 `structuredContent` 与文本 JSON 保留业务结果。`confirmed` 表示操作已确认，`alreadyRecorded` 表示已登记。`rejected` 和 `needsConfirmation` 携带 `isError: true`，应检查原因和候选。未收到有效结果时，按原岗位和稳定节点 ID 重读核对，禁止换 ID 重发。
+- 开启入口会提供上述受限写操作。仅建议时让宿主只开放读取。要求逐次确认时，宿主必须在调用写工具前取得用户确认。无法落实时关闭该任务的直写能力，使用网页预填。
+
+### 验收范围
+
+在项目根目录运行 `node --import tsx --test tests/sites/mcp-transport.test.ts tests/sites/mcp.test.ts`。本地测试使用虚构岗位、独立 Miniflare D1 和模拟身份头，对照 HTTP 与两条 MCP 路径的权限、读写、冲突、歧义和重试。它无法证明真实平台的身份注入、Dot 插件可用性或后台授权。
+
+每个实际环境都须单独验证。用隔离实例查询岗位和日程后才能记录 L3，按用户指令登记并读回才记录 L4。验证 L5 还需关闭交互会话后至少两次独立触发，核对防重、手动改期保护和可见的失败通知，记录设备在线等运行条件。缺少相应证据时标为待验证。
 
 ## 更新已有站点
 
