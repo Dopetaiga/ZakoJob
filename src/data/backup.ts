@@ -21,6 +21,8 @@ import type {
 import {
   BACKUP_FORMAT,
   BACKUP_VERSION,
+  PREFERENCE_SCOPES,
+  type BackupDecodeResult,
   type BackupFile,
   type BackupIssue,
   type BoardPreferences,
@@ -31,35 +33,45 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+type BackupCheck = { importing: boolean; issues: BackupIssue[] };
+
+/** 错误只定位到已知对象，未知键本身也可能含有私密信息。 */
+function checkFields(
+  check: BackupCheck,
+  path: string,
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+): void {
+  if (check.importing && Object.keys(value).some(key => !allowed.includes(key))) {
+    check.issues.push({ path, message: '含有普通岗位备份不支持的字段。' });
+  }
+}
+
 /**
- * 由领域记录构造备份文件。只复制可序列化的业务字段，
- * 不包含访问身份、数据库绑定或凭据。
+ * 用同一份 v1 规则逐字段重建岗位、节点、安排、晋级依据及偏好。
+ * 导出忽略额外字段，导入拒绝整包。不展开存储对象或引用其嵌套值。
  */
 export function encodeBackup(
   applications: readonly Job[],
   preferences: BoardPreferences,
 ): BackupFile {
-  return {
+  const result = readBackup({
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
-    applications: applications.map((job) => ({
-      id: job.id,
-      profile: { ...job.profile },
-      starred: job.starred,
-      flow: job.flow.map((node) => ({ ...node })),
-      outcome: job.outcome ? { ...job.outcome } : null,
-      version: job.version,
-    })),
+    applications,
     preferences,
-  };
+  }, { importing: false, issues: [] });
+  if (!result.ok) throw new Error('看板数据无法生成有效的岗位备份。');
+  return result.backup;
 }
 
 /** 期限校验：结构 + 可解析的真实日历日期与时刻。 */
 function checkDeadline(
   value: unknown,
   path: string,
-  issues: BackupIssue[],
+  check: BackupCheck,
 ): Deadline | null {
+  const { issues } = check;
   if (!isPlainObject(value)) {
     issues.push({ path, message: '期限必须是对象。' });
     return null;
@@ -68,7 +80,7 @@ function checkDeadline(
   if (precision !== 'date' && precision !== 'datetime') {
     issues.push({
       path: `${path}.precision`,
-      message: `precision 只能是 date 或 datetime，收到「${String(precision)}」。`,
+      message: 'precision 只能是 date 或 datetime。',
     });
     return null;
   }
@@ -78,13 +90,15 @@ function checkDeadline(
   }
   const date = value.date;
   if (precision === 'date') {
+    checkFields(check, path, value, ['precision', 'date']);
     const message = validateDeadlineFormat({ precision: 'date', date });
     if (message) {
-      issues.push({ path, message });
+      issues.push({ path, message: '请输入有效的日历日期。' });
       return null;
     }
     return { precision: 'date', date };
   }
+  checkFields(check, path, value, ['precision', 'date', 'time', 'timeZone']);
   if (typeof value.time !== 'string') {
     issues.push({ path: `${path}.time`, message: '时刻必须是字符串。' });
     return null;
@@ -92,7 +106,7 @@ function checkDeadline(
   const time = value.time;
   const message = validateDeadlineFormat({ precision: 'datetime', date, time });
   if (message) {
-    issues.push({ path, message });
+    issues.push({ path, message: '请输入有效的日历日期和时刻。' });
     return null;
   }
   if (value.timeZone !== undefined) {
@@ -110,8 +124,9 @@ function checkFlowNode(
   value: unknown,
   path: string,
   seenNodeIds: Set<string>,
-  issues: BackupIssue[],
+  check: BackupCheck,
 ): FlowNode | null {
+  const { issues } = check;
   if (!isPlainObject(value)) {
     issues.push({ path, message: '流程节点必须是对象。' });
     return null;
@@ -123,23 +138,25 @@ function checkFlowNode(
     return null;
   }
   if (seenNodeIds.has(id)) {
-    issues.push({ path: `${path}.id`, message: `节点 ID「${id}」在该岗位内重复。` });
+    issues.push({ path: `${path}.id`, message: '节点 ID 在该岗位内重复。' });
     return null;
   }
   seenNodeIds.add(id);
   switch (kind) {
     case 'applied': {
+      checkFields(check, path, value, ['kind', 'id']);
       const node: AppliedNode = { kind: 'applied', id };
       return node;
     }
     case 'assessment': {
+      checkFields(check, path, value, ['kind', 'id', 'completed', 'deadline']);
       if (typeof value.completed !== 'boolean') {
         issues.push({ path: `${path}.completed`, message: 'completed 必须是布尔值。' });
         return null;
       }
       const node: AssessmentNode = { kind: 'assessment', id, completed: value.completed };
       if (value.deadline !== undefined && value.deadline !== null) {
-        const deadline = checkDeadline(value.deadline, `${path}.deadline`, issues);
+        const deadline = checkDeadline(value.deadline, `${path}.deadline`, check);
         if (!deadline) {
           return null;
         }
@@ -148,6 +165,7 @@ function checkFlowNode(
       return node;
     }
     case 'interview': {
+      checkFields(check, path, value, ['kind', 'id', 'round', 'status', 'scheduledAt', 'sameRound', 'passedBy']);
       if (typeof value.round !== 'string' || !value.round.trim()) {
         issues.push({ path: `${path}.round`, message: '面试轮次名称不能为空。' });
         return null;
@@ -155,7 +173,7 @@ function checkFlowNode(
       if (value.status !== 'pending' && value.status !== 'done') {
         issues.push({
           path: `${path}.status`,
-          message: `面试状态只能是 pending 或 done，收到「${String(value.status)}」。`,
+          message: '面试状态只能是 pending 或 done。',
         });
         return null;
       }
@@ -165,8 +183,24 @@ function checkFlowNode(
         round: value.round,
         status: value.status,
       };
+      if (value.sameRound !== undefined && typeof value.sameRound !== 'boolean') {
+        issues.push({ path: `${path}.sameRound`, message: '同轮加试必须是布尔值。' });
+        return null;
+      }
+      if (value.sameRound) node.sameRound = true;
+      const passedBy = value.passedBy;
+      if (passedBy !== undefined) {
+        if (node.status !== 'done' || !isPlainObject(passedBy) ||
+            typeof passedBy.nodeId !== 'string' || !passedBy.nodeId.trim() ||
+            (passedBy.previousStatus !== 'pending' && passedBy.previousStatus !== 'done')) {
+          issues.push({ path: `${path}.passedBy`, message: '晋级依据须包含触发场次和合法原状态，当前状态须为 done。' });
+          return null;
+        }
+        checkFields(check, `${path}.passedBy`, passedBy, ['nodeId', 'previousStatus']);
+        node.passedBy = { nodeId: passedBy.nodeId, previousStatus: passedBy.previousStatus };
+      }
       if (value.scheduledAt !== undefined && value.scheduledAt !== null) {
-        const scheduledAt = checkDeadline(value.scheduledAt, `${path}.scheduledAt`, issues);
+        const scheduledAt = checkDeadline(value.scheduledAt, `${path}.scheduledAt`, check);
         if (!scheduledAt) {
           return null;
         }
@@ -175,13 +209,15 @@ function checkFlowNode(
       return node;
     }
     case 'oc': {
+      checkFields(check, path, value, ['kind', 'id']);
       const node: OcNode = { kind: 'oc', id };
       return node;
     }
     case 'offer': {
+      checkFields(check, path, value, ['kind', 'id', 'replyDeadline']);
       const node: OfferNode = { kind: 'offer', id };
       if (value.replyDeadline !== undefined && value.replyDeadline !== null) {
-        const replyDeadline = checkDeadline(value.replyDeadline, `${path}.replyDeadline`, issues);
+        const replyDeadline = checkDeadline(value.replyDeadline, `${path}.replyDeadline`, check);
         if (!replyDeadline) {
           return null;
         }
@@ -190,24 +226,26 @@ function checkFlowNode(
       return node;
     }
     default:
-      issues.push({ path: `${path}.kind`, message: `未知的环节种类「${String(kind)}」。` });
+      issues.push({ path: `${path}.kind`, message: '未知的环节种类。' });
       return null;
   }
 }
 
 /** 校验一份岗位记录：标识唯一、资料合法、流程有序、结果合法。 */
-function checkJob(value: unknown, path: string, seenJobIds: Set<string>, issues: BackupIssue[]): Job | null {
+function checkJob(value: unknown, path: string, seenJobIds: Set<string>, check: BackupCheck): Job | null {
+  const { issues } = check;
   if (!isPlainObject(value)) {
     issues.push({ path, message: '岗位必须是对象。' });
     return null;
   }
+  checkFields(check, path, value, ['id', 'profile', 'starred', 'flow', 'outcome', 'version']);
   const id = value.id;
   if (typeof id !== 'string' || !id.trim()) {
     issues.push({ path: `${path}.id`, message: '岗位 ID 必须是非空字符串。' });
     return null;
   }
   if (seenJobIds.has(id)) {
-    issues.push({ path: `${path}.id`, message: `岗位 ID「${id}」在备份中重复。` });
+    issues.push({ path: `${path}.id`, message: '岗位 ID 在备份中重复。' });
     return null;
   }
   seenJobIds.add(id);
@@ -222,7 +260,9 @@ function checkJob(value: unknown, path: string, seenJobIds: Set<string>, issues:
     return null;
   }
   const profile: Job['profile'] = {};
-  for (const key of ['company', 'position', 'postingUrl', 'location', 'salary', 'jobDescription']) {
+  const profileFields = ['company', 'position', 'postingUrl', 'location', 'salary', 'jobDescription'] as const;
+  checkFields(check, `${path}.profile`, profileValue, profileFields);
+  for (const key of profileFields) {
     const fieldValue = profileValue[key];
     if (fieldValue === undefined) {
       continue;
@@ -234,7 +274,7 @@ function checkJob(value: unknown, path: string, seenJobIds: Set<string>, issues:
       markInvalid(`profile.${key}`, '资料字段必须是字符串。');
       return null;
     }
-    profile[key as keyof Job['profile']] = fieldValue;
+    profile[key] = fieldValue;
   }
   if (!profile.postingUrl && !(profile.company?.trim() && profile.position?.trim())) {
     markInvalid('profile', '岗位须有招聘链接，或同时有公司与职位。');
@@ -270,11 +310,22 @@ function checkJob(value: unknown, path: string, seenJobIds: Set<string>, issues:
   const seenNodeIds = new Set<string>();
   const flow: FlowNode[] = [];
   for (const [index, nodeValue] of value.flow.entries()) {
-    const node = checkFlowNode(nodeValue, `${path}.flow[${index}]`, seenNodeIds, issues);
+    const node = checkFlowNode(nodeValue, `${path}.flow[${index}]`, seenNodeIds, check);
     if (!node) {
       return null;
     }
     flow.push(node);
+  }
+  // 节点 ID 已在岗位内去重。只允许指向紧邻的下一场面试，因此一次登记至多晋级一场。
+  let nextInterview: InterviewNode | undefined;
+  for (let i = flow.length - 1; i >= 0; i--) {
+    const node = flow[i];
+    if (node.kind !== 'interview') continue;
+    if (node.passedBy && (node.passedBy.nodeId !== nextInterview?.id || nextInterview.sameRound)) {
+      markInvalid(`flow[${i}].passedBy.nodeId`, '晋级依据须指向本岗位紧邻的下一场面试，且不能由同轮加试触发。');
+      return null;
+    }
+    nextInterview = node;
   }
 
   // 结果：空或合法状态。
@@ -284,13 +335,14 @@ function checkJob(value: unknown, path: string, seenJobIds: Set<string>, issues:
       markInvalid('outcome', '申请结果必须是对象。');
       return null;
     }
+    checkFields(check, `${path}.outcome`, value.outcome, ['status']);
     if (
       value.outcome.status !== 'closedByEmployer' &&
       value.outcome.status !== 'declinedByUser'
     ) {
       markInvalid(
         'outcome.status',
-        `结果只能是 closedByEmployer 或 declinedByUser，收到「${String(value.outcome.status)}」。`,
+        '结果只能是 closedByEmployer 或 declinedByUser。',
       );
       return null;
     }
@@ -300,53 +352,86 @@ function checkJob(value: unknown, path: string, seenJobIds: Set<string>, issues:
   return { id, profile, starred: value.starred, flow, outcome, version: value.version };
 }
 
+function checkPreferences(value: unknown, check: BackupCheck): BoardPreferences | null {
+  function checkLayout(layout: unknown, path: string): void {
+    if (!isPlainObject(layout)) return;
+    checkFields(check, path, layout, ['modules']);
+    if (!Array.isArray(layout.modules)) return;
+    for (const [index, entry] of layout.modules.entries()) {
+      if (!isPlainObject(entry)) continue;
+      const entryPath = `${path}.modules[${index}]`;
+      checkFields(check, entryPath, entry, ['id', 'visible']);
+      if (typeof entry.id !== 'string') {
+        check.issues.push({ path: entryPath, message: '模块标识必须是字符串。' });
+      }
+    }
+  }
+
+  const before = check.issues.length;
+  if (isPlainObject(value)) {
+    checkFields(check, 'preferences', value, PREFERENCE_SCOPES);
+    checkLayout(value.shared, 'preferences.shared');
+    for (const device of ['mobile', 'desktop']) {
+      const override = value[device];
+      if (!isPlainObject(override)) continue;
+      const path = `preferences.${device}`;
+      checkFields(check, path, override, override.overridden === true ? ['overridden', 'layout'] : ['overridden']);
+      if (override.overridden === true) checkLayout(override.layout, `${path}.layout`);
+    }
+  }
+  if (check.issues.length !== before) return null;
+  const result = validatePreferences(value);
+  if (result.ok) return result.preferences;
+  for (const issue of result.issues) {
+    check.issues.push({ path: issue.path, message: '备份中的布局偏好无效。' });
+  }
+  return null;
+}
+
 /**
  * 整包校验并解析一份已解析的备份 JSON（来自 JSON.parse 或存储读取）。
  * 全部岗位与偏好合法时返回可信 BackupFile；否则返回可定位到
  * 问题记录或字段的问题列表，目标尚未写入。
  */
-export function decodeBackup(parsed: unknown): import('./contract.ts').BackupDecodeResult {
+export function decodeBackup(parsed: unknown): BackupDecodeResult {
+  return readBackup(parsed, { importing: true, issues: [] });
+}
+
+function readBackup(parsed: unknown, check: BackupCheck): BackupDecodeResult {
   if (!isPlainObject(parsed)) {
     return { ok: false, issues: [{ path: '', message: '备份必须是 JSON 对象。' }] };
   }
-  const issues: BackupIssue[] = [];
+  const { issues } = check;
+  checkFields(check, '', parsed, ['format', 'version', 'applications', 'preferences']);
   if (parsed.format !== BACKUP_FORMAT) {
     issues.push({
       path: 'format',
-      message: `格式标识应为「${BACKUP_FORMAT}」，收到「${String(parsed.format)}」。`,
+      message: `格式标识应为「${BACKUP_FORMAT}」。`,
     });
   }
   if (parsed.version !== BACKUP_VERSION) {
     issues.push({
       path: 'version',
-      message: `备份版本 ${String(parsed.version)} 不受支持，本版本可读取 ${BACKUP_VERSION}。`,
+      message: `备份版本不受支持，本版本可读取 ${BACKUP_VERSION}。`,
     });
   }
   if (!Array.isArray(parsed.applications)) {
     issues.push({ path: 'applications', message: 'applications 必须是岗位数组。' });
   }
-  let preferences: BoardPreferences | null = null;
-  const preferenceResult = validatePreferences(parsed.preferences);
-  if (preferenceResult.ok) {
-    preferences = preferenceResult.preferences;
-  } else {
-    for (const issue of preferenceResult.issues) {
-      issues.push(issue);
-    }
-  }
+  const preferences = checkPreferences(parsed.preferences, check);
 
   const applications: Job[] = [];
   if (Array.isArray(parsed.applications)) {
     const seenJobIds = new Set<string>();
     for (const [index, jobValue] of parsed.applications.entries()) {
-      const job = checkJob(jobValue, `applications[${index}]`, seenJobIds, issues);
+      const job = checkJob(jobValue, `applications[${index}]`, seenJobIds, check);
       if (job) {
         applications.push(job);
       }
     }
   }
 
-  if (issues.length > 0) {
+  if (issues.length > 0 || !preferences) {
     return { ok: false, issues };
   }
   return {
@@ -355,7 +440,7 @@ export function decodeBackup(parsed: unknown): import('./contract.ts').BackupDec
       format: BACKUP_FORMAT,
       version: BACKUP_VERSION,
       applications,
-      preferences: preferences!,
+      preferences,
     },
   };
 }
