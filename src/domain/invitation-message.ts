@@ -61,7 +61,8 @@ function readHtml(html: string): { text: string; links: InvitationLink[] } {
     if (ignored.has(tag)) return;
     if (tag === 'img') return write(attribute(node, 'alt') ?? '');
     if (tag === 'br') return newLine(true);
-    if (blocks.has(tag)) newLine();
+    // 表格单元格开头常带 <p> 或 <div>，不能把上一列的分隔符变成换行。
+    if (blocks.has(tag) && !text.endsWith('\t')) newLine();
     if (tag === 'blockquote') quote++;
     const previousPre = pre;
     if (tag === 'pre') pre = true;

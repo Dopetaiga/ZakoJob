@@ -1,4 +1,4 @@
-import { classifyInvitationLink, isMeetingUrl } from './invitation-entry.ts';
+import { checkMeetingLinks, isMeetingUrl } from './invitation-entry.ts';
 import { normalizeInvitationMessage } from './invitation-message.ts';
 import type { InvitationFieldsPatch, InvitationInput, InvitationMessage, InvitationSource } from './invitations.ts';
 
@@ -53,16 +53,8 @@ export function normalizeInvitation(
   const result = normalizeInvitationMessage(eventId, message, source);
   if (!result.ok) return result;
   if (fields?.entryUrl) {
-    const selected = new URL(fields.entryUrl).href;
-    for (const link of result.message.links) {
-      const kind = classifyInvitationLink(link);
-      if (!URL.canParse(link.href)) continue;
-      const same = new URL(link.href).href === selected;
-      if (same && kind === 'blocked') return { ok: false, message: invalidEntry };
-      if (!same && source === 'agent' && kind === 'meeting') {
-        return { ok: false, message: '来信含其他可能的会议入口，请核对本场地址。' };
-      }
-    }
+    const issue = checkMeetingLinks(fields.entryUrl, result.message.links, source);
+    if (issue) return { ok: false, message: issue };
   }
   return { ok: true, invitation: { eventId, fields, message: result.message } };
 }
