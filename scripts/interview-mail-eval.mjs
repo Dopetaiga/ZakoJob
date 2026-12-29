@@ -3,11 +3,13 @@
  * ZakoJob v0.4 — Independent offline evaluation & scoring CLI for interview emails.
  *
  * Constraints:
- * - Node.js standard library only (zero external packages, zero network).
+ * - Node.js standard library only (zero external packages, zero network, zero shell execution).
  * - Strictly separates read-only input, independent prediction, and gold-label scoring.
- * - When running an extractor subprocess, pipes ONLY the read-only input JSON via stdin.
- * - Evaluation output contains ONLY aggregate statistics and anonymous item IDs
- *   (never emits subjects, bodies, addresses, companies, positions, or URLs).
+ * - When running an extractor script, invokes Node directly (no shell) and pipes ONLY
+ *   the read-only input JSON via stdin.
+ * - Evaluation output contains ONLY aggregate statistics, closed-set error tags, and
+ *   anonymous item IDs strictly mapped from the input/expected set.
+ * - Errors never echo raw JSON fragments, untrusted prediction text, or extractor stderr.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -16,16 +18,60 @@ import { pathToFileURL } from 'node:url';
 
 const SAFE_ANONYMOUS_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 
+class SafeEvalError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'SafeEvalError';
+  }
+}
+
+function safeParseJson(raw, label) {
+  try {
+    return JSON.parse(raw.replace(/^\uFEFF/, ''));
+  } catch {
+    throw new SafeEvalError(`Invalid JSON in ${label}.`);
+  }
+}
+
+function safeReadJsonFile(filePath, label) {
+  let raw;
+  try {
+    raw = readFileSync(filePath, 'utf8');
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'IO_ERROR';
+    throw new SafeEvalError(`Failed to read ${label} (${code}).`);
+  }
+  return { raw, data: safeParseJson(raw, label) };
+}
+
 function normalizeText(value) {
   if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
   return String(value).trim();
 }
 
-function makeAnonymousIdMap(expected, { forceAnonymize = false } = {}) {
+function makeAnonymousIdMap(expected, { inputIds = null, forceAnonymize = false } = {}) {
+  const orderedIds = Array.isArray(inputIds)
+    ? inputIds.map((id) => String(id ?? ''))
+    : expected.map((row) => String(row?.id ?? ''));
+
+  const expectedIdSet = new Set(expected.map((row) => String(row?.id ?? '')));
+  if (Array.isArray(inputIds)) {
+    const inputIdSet = new Set(orderedIds);
+    if (inputIdSet.size !== orderedIds.length || inputIdSet.size !== expectedIdSet.size) {
+      throw new SafeEvalError('Input IDs and expected IDs do not correspond 1:1.');
+    }
+    for (const id of expectedIdSet) {
+      if (!inputIdSet.has(id)) {
+        throw new SafeEvalError('Input IDs and expected IDs do not correspond 1:1.');
+      }
+    }
+  }
+
   const map = new Map();
   let counter = 1;
-  for (const row of expected) {
-    const rawId = String(row.id ?? '');
+  for (const rawId of orderedIds) {
+    if (map.has(rawId)) continue;
     if (!forceAnonymize && SAFE_ANONYMOUS_ID_RE.test(rawId) && !rawId.includes('@')) {
       map.set(rawId, rawId);
     } else {
@@ -42,72 +88,69 @@ function ratio(numerator, denominator) {
 }
 
 /**
- * Run an external/local offline extractor script by piping ONLY read-only input JSON to stdin.
- * Gold labels are never passed to the subprocess.
+ * Run a local offline extractor JS/MJS script directly via Node (no shell),
+ * piping ONLY read-only input JSON to stdin. Gold labels are never exposed.
  */
-export function runExtractorProcess({ inputJson, extractorScript, command }) {
-  let result;
-  if (extractorScript) {
-    result = spawnSync(process.execPath, [extractorScript], {
-      input: inputJson,
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, ZAKOJOB_OFFLINE_EVAL: '1' },
-    });
-  } else if (command) {
-    result = spawnSync(command, {
-      input: inputJson,
-      encoding: 'utf8',
-      shell: true,
-      maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, ZAKOJOB_OFFLINE_EVAL: '1' },
-    });
-  } else {
-    throw new Error('Either extractorScript or command must be provided.');
+export function runExtractorProcess({ inputJson, extractorScript }) {
+  if (!extractorScript || typeof extractorScript !== 'string') {
+    throw new SafeEvalError('Missing required extractor script path.');
   }
+
+  const result = spawnSync(process.execPath, [extractorScript], {
+    input: inputJson,
+    encoding: 'utf8',
+    shell: false,
+    maxBuffer: 16 * 1024 * 1024,
+    env: { ...process.env, ZAKOJOB_OFFLINE_EVAL: '1' },
+  });
 
   if (result.error) {
-    throw new Error(`Failed to run extractor: ${result.error.message}`);
+    const code = 'code' in result.error && result.error.code ? String(result.error.code) : 'SPAWN_ERROR';
+    throw new SafeEvalError(`Failed to run extractor (${code}).`);
   }
   if (result.status !== 0) {
-    throw new Error(`Extractor exited with status ${result.status}: ${(result.stderr || '').trim()}`);
+    throw new SafeEvalError(`Extractor exited with non-zero status (${String(result.status)}).`);
   }
 
-  let parsed;
-  try {
-    parsed = JSON.parse(result.stdout);
-  } catch (error) {
-    throw new Error(`Extractor stdout is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  const parsed = safeParseJson(result.stdout ?? '', 'extractor stdout');
   if (!Array.isArray(parsed)) {
-    throw new Error('Extractor stdout JSON must be an array.');
+    throw new SafeEvalError('Extractor stdout JSON must be an array.');
   }
   return parsed;
 }
 
 /**
  * Score independent predictions against gold labels.
- * Output strictly contains only numeric statistics, field-error tags, and anonymous IDs.
+ * Output strictly contains only numeric statistics, closed-set error tags, and anonymous IDs.
+ * Untrusted strings from predictions are never copied into the output.
  */
 export function evaluatePredictions(expected, predictions, options = {}) {
-  if (!Array.isArray(expected)) throw new TypeError('expected must be an array');
-  if (!Array.isArray(predictions)) throw new TypeError('predictions must be an array');
+  if (!Array.isArray(expected)) throw new SafeEvalError('Expected data must be an array.');
+  if (!Array.isArray(predictions)) throw new SafeEvalError('Predictions data must be an array.');
 
   const dataset = options.dataset ?? 'synthetic';
   const mode = options.mode ?? 'independent_prediction';
   const forceAnonymize = Boolean(options.anonymizeIds);
-  const excludeIds = new Set(options.excludeIds ?? []);
+  const excludeIds = new Set((options.excludeIds ?? []).map((id) => String(id)));
 
-  const activeExpected = expected.filter((row) => !excludeIds.has(String(row.id)));
-  const anonIdMap = makeAnonymousIdMap(activeExpected, { forceAnonymize });
+  const fullAnonMap = makeAnonymousIdMap(expected, {
+    inputIds: options.inputIds ?? null,
+    forceAnonymize,
+  });
+
+  const activeExpected = expected.filter((row) => !excludeIds.has(String(row?.id ?? '')));
+  const activeExpectedIds = new Set(activeExpected.map((row) => String(row?.id ?? '')));
 
   const predById = new Map();
   let duplicatePredictionCount = 0;
   let extraPredictionCount = 0;
-  const activeExpectedIds = new Set(activeExpected.map((row) => String(row.id)));
 
   for (const pred of predictions) {
-    const id = String(pred?.id ?? '');
+    if (!pred || typeof pred !== 'object' || Array.isArray(pred)) {
+      extraPredictionCount += 1;
+      continue;
+    }
+    const id = typeof pred.id === 'string' ? pred.id : '';
     if (!activeExpectedIds.has(id)) {
       if (!excludeIds.has(id)) extraPredictionCount += 1;
       continue;
@@ -152,7 +195,7 @@ export function evaluatePredictions(expected, predictions, options = {}) {
 
   for (const gold of activeExpected) {
     const rawId = String(gold.id);
-    const anonId = anonIdMap.get(rawId);
+    const anonId = fullAnonMap.get(rawId);
     const pred = predById.get(rawId);
     const errors = [];
 
@@ -224,7 +267,7 @@ export function evaluatePredictions(expected, predictions, options = {}) {
 
     if (gold.decision === 'propose') {
       const g = gold.interview;
-      const p = pred.decision === 'propose' && pred.interview && typeof pred.interview === 'object'
+      const p = pred.decision === 'propose' && pred.interview && typeof pred.interview === 'object' && !Array.isArray(pred.interview)
         ? pred.interview
         : null;
 
@@ -272,7 +315,10 @@ export function evaluatePredictions(expected, predictions, options = {}) {
         errors.push('format');
       }
 
-      const linkOk = p !== null && (p.entryLinkIndex ?? null) === (g.entryLinkIndex ?? null);
+      const predLinkIndex = p !== null && (typeof p.entryLinkIndex === 'number' || p.entryLinkIndex === null || p.entryLinkIndex === undefined)
+        ? (p.entryLinkIndex ?? null)
+        : Symbol('invalid');
+      const linkOk = p !== null && predLinkIndex === (g.entryLinkIndex ?? null);
       if (linkOk) {
         entryLinkCorrect += 1;
       } else {
@@ -431,7 +477,6 @@ function parseCliArgs(argv) {
     expected: null,
     predictions: null,
     extractor: null,
-    command: null,
     outPredictions: null,
     dataset: 'synthetic',
     mode: 'independent_prediction',
@@ -446,7 +491,6 @@ function parseCliArgs(argv) {
     else if (arg === '--expected') opts.expected = argv[++i];
     else if (arg === '--predictions') opts.predictions = argv[++i];
     else if (arg === '--extractor') opts.extractor = argv[++i];
-    else if (arg === '--command') opts.command = argv[++i];
     else if (arg === '--out-predictions') opts.outPredictions = argv[++i];
     else if (arg === '--dataset') opts.dataset = argv[++i];
     else if (arg === '--mode') opts.mode = argv[++i];
@@ -457,11 +501,13 @@ function parseCliArgs(argv) {
       process.stderr.write(
         [
           'Usage:',
-          '  node scripts/interview-mail-eval.mjs --expected <expected.json> --predictions <predictions.json> [--format json|markdown]',
+          '  node scripts/interview-mail-eval.mjs --expected <expected.json> --predictions <predictions.json> [--input <messages.json>] [--format json|markdown]',
           '  node scripts/interview-mail-eval.mjs --input <messages.json> --expected <expected.json> --extractor <script.mjs> [--out-predictions <file>] [--format json|markdown]',
         ].join('\n') + '\n',
       );
       process.exit(0);
+    } else {
+      throw new SafeEvalError('Unsupported CLI option.');
     }
   }
   return opts;
@@ -470,29 +516,43 @@ function parseCliArgs(argv) {
 function main() {
   const opts = parseCliArgs(process.argv.slice(2));
   if (!opts.expected) {
-    throw new Error('Missing required --expected <path>');
+    throw new SafeEvalError('Missing required --expected <path>.');
   }
 
-  const expected = JSON.parse(readFileSync(opts.expected, 'utf8'));
-  let predictions;
+  const { data: expected } = safeReadJsonFile(opts.expected, 'expected file');
+  let inputIds = null;
+  let inputRaw = null;
 
-  if (opts.predictions) {
-    predictions = JSON.parse(readFileSync(opts.predictions, 'utf8'));
-  } else if (opts.extractor || opts.command) {
-    if (!opts.input) {
-      throw new Error('Missing required --input <path> when running --extractor or --command');
+  if (opts.input) {
+    const loaded = safeReadJsonFile(opts.input, 'input file');
+    if (!Array.isArray(loaded.data)) {
+      throw new SafeEvalError('Input data must be an array.');
     }
-    const inputJson = readFileSync(opts.input, 'utf8');
+    inputRaw = loaded.raw;
+    inputIds = loaded.data.map((item) => String(item?.id ?? ''));
+  }
+
+  let predictions;
+  if (opts.predictions) {
+    predictions = safeReadJsonFile(opts.predictions, 'predictions file').data;
+  } else if (opts.extractor) {
+    if (!inputRaw) {
+      throw new SafeEvalError('Missing required --input <path> when running --extractor.');
+    }
     predictions = runExtractorProcess({
-      inputJson,
+      inputJson: inputRaw,
       extractorScript: opts.extractor,
-      command: opts.command,
     });
     if (opts.outPredictions) {
-      writeFileSync(opts.outPredictions, `${JSON.stringify(predictions, null, 2)}\n`, 'utf8');
+      try {
+        writeFileSync(opts.outPredictions, `${JSON.stringify(predictions, null, 2)}\n`, 'utf8');
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'IO_ERROR';
+        throw new SafeEvalError(`Failed to write predictions output (${code}).`);
+      }
     }
   } else {
-    throw new Error('Provide either --predictions <path>, --extractor <script.mjs>, or --command <cmd>');
+    throw new SafeEvalError('Provide either --predictions <path> or --extractor <script.mjs>.');
   }
 
   const report = evaluatePredictions(expected, predictions, {
@@ -500,6 +560,7 @@ function main() {
     mode: opts.mode,
     anonymizeIds: opts.anonymizeIds,
     excludeIds: opts.excludeIds,
+    inputIds,
   });
 
   if (opts.format === 'markdown') {
@@ -513,7 +574,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     main();
   } catch (error) {
-    process.stderr.write(`Eval error: ${error instanceof Error ? error.message : String(error)}\n`);
+    const safeMessage = error instanceof SafeEvalError
+      ? error.message
+      : `Unexpected evaluation error (${error instanceof Error ? error.name : 'Error'}).`;
+    process.stderr.write(`Eval error: ${safeMessage}\n`);
     process.exit(1);
   }
 }
