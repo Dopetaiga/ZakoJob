@@ -4,7 +4,7 @@ import type { LogStepPayload } from '../src/data/contract.ts';
 
 type Fields = Record<string, unknown>;
 export type AgentStep = Exclude<LogStepPayload, { kind: 'interview' }>
-  | { kind: 'interview'; round?: string; scheduledAt?: Deadline };
+  | { kind: 'interview'; round?: string; scheduledAt?: Deadline; sameRound?: boolean };
 
 export class AgentInputError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -73,10 +73,11 @@ function requireNewDeadline(value: unknown): asserts value is Deadline {
 }
 
 function requireStep(step: unknown): asserts step is AgentStep {
-  requireFields(step, ['kind', 'deadline', 'round', 'scheduledAt', 'replyDeadline']);
+  requireFields(step, ['kind', 'deadline', 'round', 'scheduledAt', 'replyDeadline', 'sameRound']);
   switch (step.kind) {
     case 'interview':
-      requireFields(step, ['kind', 'round', 'scheduledAt']);
+      requireFields(step, ['kind', 'round', 'scheduledAt', 'sameRound']);
+      if ('sameRound' in step) requireBoolean(step.sameRound);
       if ('round' in step) requireText(step.round);
       if ('scheduledAt' in step) requireNewDeadline(step.scheduledAt);
       break;
