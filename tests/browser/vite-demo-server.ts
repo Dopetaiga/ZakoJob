@@ -14,6 +14,9 @@ export async function startDemoServer(): Promise<DemoServer> {
   let server: ViteDevServer | null = await createServer({
     root: new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'),
     configFile: 'vite.config.ts',
+    // Concurrent Edge and store tests must not replace one another's Vite
+    // dependency cache. The demo's dependencies ship browser-ready ESM.
+    optimizeDeps: { noDiscovery: true, include: [] },
     server: { port: randomPort(), strictPort: true },
     logLevel: 'error',
   });
