@@ -265,6 +265,125 @@ describe('设置、导出隐私提示与独立安装引导页', () => {
     });
   }
 
+  it('站主在私有构建逐项授权、撤销和换绑，D1 与专属助手读回的实际权限一致', async () => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 740 } });
+    page.setDefaultTimeout(8000);
+    const settings = page.getByRole('button', { name: '设置', exact: true });
+    const dialog = page.getByRole('dialog', { name: '设置' });
+    const privacy = dialog.getByRole('region', { name: '隐私' });
+    const bind = privacy.getByRole('button', { name: '绑定专属助手' });
+    const key = privacy.getByLabel('专属连接密钥');
+    const mode = privacy.getByRole('combobox', { name: '助手写入策略' });
+    const fields = privacy.getByRole('checkbox', { name: '保存邀请资料' });
+    const message = privacy.getByRole('checkbox', { name: '保存邮件原文' });
+    const save = privacy.getByRole('button', { name: '保存隐私设置' });
+    const status = async (credential: string) => {
+      const response = await mf.dispatchFetch(sitesBaseUrl + 'api/agent/invitation-status', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + FICTIONAL_AGENT_TOKEN,
+          'X-ZakoJob-Connection': credential,
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      });
+      assert.equal(response.status, 200);
+      return await response.json() as {
+        bound: boolean; mode?: string; allowFields: boolean; allowMessage: boolean; policyVersion: number | null;
+      };
+    };
+    try {
+      await page.goto(sitesBaseUrl);
+      await settings.click();
+      await bind.click();
+      await key.waitFor();
+      assert.equal(await key.getAttribute('type'), 'password');
+      assert.equal(await mode.inputValue(), 'suggest');
+      assert.equal(await fields.isChecked(), false);
+      assert.equal(await message.isChecked(), false);
+      assert.equal(await save.isDisabled(), true);
+      await privacy.getByRole('button', { name: '显示密钥' }).click();
+      const credential = await key.inputValue();
+      assert.ok(/^[a-f0-9]{64}$/.test(credential));
+      assert.equal(await key.getAttribute('type'), 'text');
+      await privacy.getByRole('button', { name: '隐藏密钥' }).click();
+      assert.equal(await key.getAttribute('type'), 'password');
+      const initial = await status(credential);
+      assert.equal(initial.bound, true);
+      assert.equal(initial.mode, 'suggest');
+      assert.equal(initial.allowFields || initial.allowMessage, false);
+      for (const width of [320, 390, 430, 1024, 1199, 1200, 1440]) {
+        await page.setViewportSize({ width, height: 740 });
+        assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+          document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, String(width));
+        if (width <= 430) {
+          for (const target of await privacy.locator('label, button, select, input[readonly]').all()) {
+            const box = await target.boundingBox();
+            assert.ok(box && box.width >= 44 && box.height >= 44);
+          }
+        }
+      }
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.zj-privacy-secret input').count(), 0);
+      assert.equal(await settings.evaluate(el => el === document.activeElement), true);
+      await settings.click();
+      await mode.waitFor();
+      assert.equal(await key.count(), 0);
+
+      let version = initial.policyVersion!;
+      for (const [strategy, allowFields, allowMessage] of [
+        ['direct', true, false], ['direct', false, true], ['confirm', true, true],
+        ['direct', false, false], ['suggest', true, true],
+      ] as const) {
+        await mode.selectOption(strategy);
+        await fields.setChecked(allowFields);
+        await message.setChecked(allowMessage);
+        await save.click();
+        await privacy.getByText('已保存本站权限。').waitFor();
+        const actual = await status(credential);
+        assert.equal(actual.mode, strategy);
+        assert.equal(actual.allowFields, strategy !== 'suggest' && allowFields);
+        assert.equal(actual.allowMessage, strategy !== 'suggest' && allowMessage);
+        assert.equal(actual.policyVersion, ++version);
+        await dialog.getByRole('button', { name: '完成', exact: true }).click();
+        await settings.click();
+        await mode.waitFor();
+        assert.equal(await mode.inputValue(), strategy);
+        assert.equal(await fields.isChecked(), allowFields);
+        assert.equal(await message.isChecked(), allowMessage);
+      }
+      assert.match(await privacy.innerText(), /所有助手都不能写入/);
+      const download = page.waitForEvent('download');
+      await dialog.getByRole('button', { name: '导出备份' }).click();
+      const backup = await fs.readFile(await (await download).path(), 'utf8');
+      assert.doesNotMatch(backup, /credential|allowMessage|allowFields|invitation|policyVersion/i);
+      assert.equal(backup.includes(credential), false);
+      assert.equal(await page.evaluate(value =>
+        [localStorage, sessionStorage].some(s => JSON.stringify(s).includes(value)), credential), false);
+
+      await privacy.getByRole('button', { name: '解除绑定' }).click();
+      await privacy.getByRole('button', { name: '取消解绑' }).click();
+      assert.equal((await status(credential)).bound, true);
+      await privacy.getByRole('button', { name: '解除绑定' }).click();
+      await privacy.getByRole('button', { name: '确认解除绑定' }).click();
+      await bind.waitFor();
+      assert.equal((await status(credential)).bound, false);
+      await bind.click();
+      await key.waitFor();
+      const next = await status(await key.inputValue());
+      assert.equal(next.bound, true);
+      assert.equal(next.policyVersion, version + 2);
+      assert.equal(next.mode, 'suggest');
+      assert.equal((await status(credential)).bound, false);
+      assert.equal(await fields.isChecked(), false);
+      assert.equal(await message.isChecked(), false);
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+      assert.equal(await page.locator('.zj-privacy-secret input').count(), 0);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('未验证能力时隐藏授权，失败可重试，迟到的旧权限不能覆盖新会话', async () => {
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
