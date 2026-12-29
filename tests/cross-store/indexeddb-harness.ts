@@ -7,7 +7,8 @@
  */
 
 import { createIndexedDbJobBoard } from '../../src/data/indexeddb/store.ts';
-import type { JobBoardStore } from '../../src/data/index.ts';
+import type { BackupFile, JobBoardStore } from '../../src/data/index.ts';
+import { verifyReopenedBackup, verifyRoundCorrections } from './v1-applications.ts';
 import type { Job } from '../../src/domain/index.ts';
 import { runStoreScenarios, type ScenarioResult } from './scenarios.ts';
 import {
@@ -21,6 +22,8 @@ import {
 } from './fictional-data.ts';
 
 interface HarnessApi {
+  restoreV1(databaseName: string, backup: BackupFile): Promise<void>;
+  verifyV1(databaseName: string): Promise<BackupFile>;
   /** 在指定数据库上运行全部存储级契约场景。 */
   runScenarios(databaseName: string): Promise<{ results: ScenarioResult[]; allOk: boolean }>;
   /** 写入虚构数据集 + 新会话标记岗位，导出一致快照并核对备份结构。 */
@@ -46,6 +49,18 @@ async function openStore(databaseName: string): Promise<JobBoardStore> {
 }
 
 const api: HarnessApi = {
+  async restoreV1(databaseName, backup) {
+    const store = await openStore(databaseName);
+    const result = await store.importBackup(backup);
+    if (result.status !== 'confirmed') throw new Error(JSON.stringify(result));
+  },
+
+  async verifyV1(databaseName) {
+    const backup = await verifyReopenedBackup(await openStore(databaseName));
+    await verifyRoundCorrections({ openStore: () => openStore(databaseName) });
+    return backup;
+  },
+
   async runScenarios(databaseName) {
     return runStoreScenarios({ openStore: () => openStore(databaseName) });
   },

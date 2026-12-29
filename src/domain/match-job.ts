@@ -29,10 +29,9 @@ function identifiesPosting(url: URL): boolean {
   if (!/^\/(?:(?:jobs?|careers?|positions?|recruitment|index\.html?)\/?)?$/i.test(url.pathname)) {
     return true;
   }
-  return [...url.searchParams].some(([key, value]) =>
-    /^(?:(?:job|position|posting|requisition|req)[_-]?)?(?:id|code|no|number)$|^(?:job|position|posting|gh_jid)$/i.test(key)
-    && Boolean(value.trim()),
-  ) || /^#\/.+/.test(url.hash);
+  const identifier = /^(?:(?:job|position|post|posting|requisition|req)[_-]?)?(?:id|code|no|number)$|^(?:job|position|posting)$/i;
+  return [...url.searchParams].some(([key, value]) => identifier.test(key) && value.trim())
+    || /^#\/.+/.test(url.hash);
 }
 
 function selectFollowingJobs(candidates: Job[]): JobMatch {
@@ -87,11 +86,13 @@ export function matchJob(jobs: readonly Job[], hint: JobMatchHint): JobMatch {
   if (!candidates.length) {
     return { kind: partial.length ? 'ambiguous' : 'none', candidates: partial };
   }
-  const consistent = candidates.filter(job =>
-    !conflicts.has(job) && (!named.size || named.has(job)),
-  );
+  const supported = named.size ? candidates.filter(job => named.has(job)) : candidates;
+  const consistent = supported.filter(job => !conflicts.has(job));
   if (!consistent.length) {
     return { kind: 'conflict', candidates: [...new Set([...linked, ...named])] };
   }
+  // 多份申请有相同的正向证据时，不能仅凭其中一份缺资料就选中它。
+  const active = supported.filter(isFollowingUp);
+  if (active.length > 1) return { kind: 'ambiguous', candidates: active };
   return selectFollowingJobs(consistent);
 }
