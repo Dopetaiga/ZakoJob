@@ -219,3 +219,150 @@ test('浏览器 Board API 仍要求原有站主身份与同源写入保护', asy
   assert.equal(validAgentWithoutOwnerHeader.status, 200);
   assert.equal((await validAgentWithoutOwnerHeader.json() as { status: string }).status, 'confirmed');
 });
+
+const wednesday = { precision: 'datetime', date: '2027-01-06', time: '14:00', timeZone: 'America/Los_Angeles' };
+const friday = { ...wednesday, date: '2027-01-08', time: '15:00' };
+
+test('重复触发、回包丢失和原件转发只保留原进展，证据不足不合并，同名新场次独立追加', async () => {
+  const jobId = 'lost';
+  const nodeId = 'mail-node-lost';
+  const step = { kind: 'interview', round: '技术面', scheduledAt: wednesday };
+  const first = { kind: 'record_progress', company: '示例一', position: '运维', newJobId: jobId,
+    createIfMissing: true, nodeId, step };
+  await assert.rejects(async () => {
+    const response = await agentFetch(enabled, '/api/agent/commands', {
+      method: 'POST', body: JSON.stringify(first), headers: { 'x-zk-test-fault-drop-response': '1' },
+    });
+    await response.json();
+  });
+  const initial = await readJob(jobId);
+  assert.equal(initial.version, 1);
+  assert.deepEqual(initial.flow, [{ ...step, id: nodeId, status: 'pending' }]);
+  const existing = { kind: 'log-step', jobId, expectedVersion: 1, nodeId, step };
+  for (const request of [first, existing, { ...existing, nodeId: 'forward' }]) {
+    const retry = await submit(request);
+    assert.equal(retry.status, 'alreadyRecorded');
+    assert.equal(retry.nodeId, nodeId);
+    assert.deepEqual(retry.job, initial);
+  }
+  for (const other of [
+    { kind: 'interview', round: '技术面' },
+    { kind: 'interview', scheduledAt: wednesday },
+    { ...step, scheduledAt: { precision: 'date', date: wednesday.date } },
+  ]) {
+    const review = await submit({ ...existing, nodeId: 'unclear', step: other }, 409);
+    assert.equal(review.reason, 'possibleDuplicate');
+    assert.deepEqual(review.nodeIds, [nodeId]);
+  }
+  for (const changed of [{ kind: 'oc' }, { ...step, round: '其他面' }, { ...step, scheduledAt: friday }]) {
+    assert.equal((await submit({ ...existing, step: changed }, 409)).reason, 'eventConflict');
+  }
+  assert.equal((await submit({ ...existing, jobId: 'profile' }, 409)).reason, 'eventConflict');
+  assert.deepEqual(await readJob(jobId), initial);
+  const next = { ...existing, step: { ...step, scheduledAt: friday }, nodeId: 'another-session' };
+  const added = await submit(next);
+  assert.equal(added.job.version, 2);
+  assert.deepEqual(added.job.flow, [...initial.flow, { ...next.step, id: next.nodeId, status: 'pending' }]);
+  const retry = await submit(next);
+  assert.equal(retry.status, 'alreadyRecorded');
+  assert.equal(retry.nodeId, next.nodeId);
+  assert.deepEqual(await readJob(jobId), added.job);
+});
+
+test('指定 ID 缺失、证据冲突、仅已结束与版本缺失时不建档不追加，恢复后重读才可写', async () => {
+  const input = { company: '示例二', position: '开发' };
+  const jobId = 'ended';
+  const create = { kind: 'create_job', jobId, input };
+  await submit(create);
+  assert.equal((await submit(create)).status, 'alreadyRecorded');
+  assert.equal((await submit({ ...create, input: { ...input, position: '实习' } }, 409)).reason, 'idConflict');
+  assert.equal((await submit({ ...create, jobId: 'extra' }, 409)).reason, 'matched');
+  const request = { kind: 'record_progress', ...input, nodeId: 'event-ended', step: { kind: 'applied' },
+    createIfMissing: true, newJobId: 'extra' };
+  assert.equal((await submit(request, 409)).reason, 'versionRequired');
+  assert.equal((await submit({ ...request, jobId: 'missing' }, 409)).reason, 'conflict');
+  assert.equal((await submit({ ...request, jobId, position: '矛盾' }, 409)).reason, 'conflict');
+  const ended = await ownerCommand({ kind: 'record-outcome', jobId, expectedVersion: 1, status: 'declinedByUser' });
+  for (const command of [request, { ...create, jobId: 'extra' }, { ...request, jobId, expectedVersion: 2 }]) {
+    const review = await submit(command, 409);
+    assert.equal(review.status, 'needsConfirmation');
+    assert.equal(review.reason, 'ended');
+    assert.deepEqual(review.candidates, [ended.job]);
+    assert.deepEqual(review.choices, ['create', 'restoreOnBoard', 'ignore']);
+  }
+  assert.equal(await readJob('extra'), null);
+  assert.deepEqual(await readJob(jobId), ended.job);
+  const restored = await ownerCommand({ kind: 'clear-outcome', jobId, expectedVersion: 2 });
+  assert.equal((await submit({ ...request, expectedVersion: 2 }, 409)).failure.reason, 'versionConflict');
+  const logged = await submit({ ...request, expectedVersion: restored.job.version });
+  assert.equal(logged.job.id, jobId);
+  assert.equal(logged.job.version, 4);
+  assert.equal(await readJob('extra'), null);
+});
+
+test('按原值和版本改期，迟到邮件、已面、清空时间及类型错配不改变原记录', async () => {
+  const jobId = 'reschedule';
+  const nodeId = 'reschedule-node';
+  const initial = await submit({ kind: 'record_progress', company: '改期示例', position: '后端',
+    createIfMissing: true, newJobId: jobId, nodeId, step: { kind: 'interview', scheduledAt: wednesday } });
+  const change = { kind: 'reschedule_step', jobId, nodeId, expectedVersion: 1, previous: wednesday, when: friday };
+  for (const override of [{ previous: undefined }, { when: null }, { when: { ...friday, timeZone: undefined } }]) {
+    assert.equal((await submit({ ...change, ...override }, 400)).failure.reason, 'invalidInput');
+  }
+  const wrong = { kind: 'update-step', jobId, nodeId, expectedVersion: 1, previous: wednesday,
+    payload: { targetKind: 'assessment', patch: { deadline: friday } } };
+  assert.equal((await submit(wrong, 409)).reason, 'nodeMismatch');
+  const moved = await submit(change);
+  assert.deepEqual(moved.job, { ...initial.job, version: 2, flow: [{ ...initial.job.flow[0], scheduledAt: friday }] });
+  assert.equal((await submit(change)).status, 'alreadyRecorded');
+  const late = { ...change, when: { ...friday, time: '18:00' } };
+  assert.equal((await submit(late, 409)).failure.reason, 'versionConflict');
+  assert.equal((await submit({ ...late, expectedVersion: 2 }, 409)).reason, 'previousMismatch');
+  assert.deepEqual(await readJob(jobId), moved.job);
+  const manual = await ownerCommand({ kind: 'update-step', jobId, nodeId, expectedVersion: 2,
+    payload: { targetKind: 'interview', patch: { scheduledAt: late.when } } });
+  assert.equal((await submit({ ...change, previous: friday, expectedVersion: 3, when: wednesday }, 409)).reason, 'previousMismatch');
+  assert.deepEqual(await readJob(jobId), manual.job);
+  const done = await ownerCommand({ kind: 'update-step', jobId, nodeId, expectedVersion: 3,
+    payload: { targetKind: 'interview', patch: { status: 'done' } } });
+  assert.equal((await submit({ ...change, expectedVersion: 4, previous: late.when }, 409)).reason, 'completed');
+  assert.deepEqual(await readJob(jobId), done.job);
+});
+
+test('笔试与 Offer 可从待定补期限，历史日程保留精度，完成和结束后不在有效查询中', async () => {
+  const jobId = 'deadline';
+  const postingUrl = 'https://jobs.example.test/role?id=12';
+  const date = { precision: 'date', date: '2027-02-01' };
+  await submit({ kind: 'create_job', jobId, input: { postingUrl, company: 'Time Co', position: 'SRE', location: '成都' } });
+  const log = { kind: 'record_progress', jobId, expectedVersion: 1, nodeId: 'exam', step: { kind: 'assessment' } };
+  await submit(log);
+  const legacy = { kind: 'update-step', jobId, nodeId: 'exam', expectedVersion: 2, previous: null,
+    payload: { targetKind: 'assessment', patch: { deadline: date } } };
+  await submit(legacy);
+  await submit({ ...log, nodeId: 'written', step: { kind: 'offer' }, expectedVersion: 3 });
+  const move = { kind: 'reschedule_step', jobId, previous: null, when: date, expectedVersion: 4, nodeId: 'written' };
+  await submit(move);
+  await ownerCommand({ kind: 'update-step', jobId, nodeId: 'exam', expectedVersion: 5,
+    payload: { targetKind: 'assessment', patch: { completed: true } } });
+  assert.equal((await submit({ ...move, nodeId: 'exam', expectedVersion: 6, previous: date, when: friday }, 409)).reason, 'completed');
+  const params = new URLSearchParams({ company: 'time co', position: 'sre', url: postingUrl, query: '成都', includeEnded: 'false' });
+  const search = async () => (await (await agentFetch(enabled, '/api/agent/jobs?' + params)).json()).jobs;
+  assert.deepEqual(await search(), [await readJob(jobId)]);
+  const path = '/api/agent/schedule?fromDate=2027-02-01&toDate=2027-02-01&kind=deadline';
+  const schedule = async (extra: string) => (await (await agentFetch(enabled, path + extra)).json()).schedule;
+  const active = await schedule('&activeOnly=true');
+  assert.equal(active.length, 1);
+  assert.equal(active[0].jobId, jobId);
+  assert.equal(active[0].nodeId, 'written');
+  assert.deepEqual(active[0].when, date);
+  await ownerCommand({ kind: 'record-outcome', jobId, expectedVersion: 6, status: 'declinedByUser' });
+  assert.deepEqual(await search(), []);
+  assert.deepEqual(await schedule('&activeOnly=true'), []);
+  const history = await schedule('');
+  assert.deepEqual(history.map((entry: { nodeId: string }) => entry.nodeId), ['exam', 'written']);
+  assert.equal(history[0].status, '已完成');
+  assert.equal(history[1].active, false);
+  for (const bad of ['kind=exam', 'fromDate=2027-02-30', 'fromDate=2027-02-02&toDate=2027-02-01', 'activeOnly=1', 'kind=all&kind=deadline']) {
+    assert.equal((await agentFetch(enabled, '/api/agent/schedule?' + bad)).status, 400);
+  }
+});
