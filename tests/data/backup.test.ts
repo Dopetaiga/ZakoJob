@@ -13,7 +13,7 @@ import {
   type BoardPreferences,
 } from '../../src/data/index.ts';
 import { dispatchCreateJobCommand, dispatchJobCommand } from '../../src/data/index.ts';
-import type { Job } from '../../src/domain/index.ts';
+import { removeLatestStep, type Job } from '../../src/domain/index.ts';
 
 /** 构造一组覆盖空流程、首条二面、空期限、仅日期与具体时刻的岗位。 */
 function buildSampleJobs(): Job[] {
@@ -195,5 +195,132 @@ describe('整包拒绝', () => {
     const decoded = decodeBackup(broken);
     assert.ok(!decoded.ok);
     assert.ok(decoded.issues.some((issue) => issue.path === 'applications[1].starred'));
+  });
+});
+
+function interviewBackup(): BackupFile {
+  const preferences = defaultBoardPreferences();
+  preferences.mobile = { overridden: true, layout: defaultBoardPreferences().shared };
+  return {
+    format: BACKUP_FORMAT, version: 1, preferences,
+    applications: [{
+      id: 'mail-job-8d7e', profile: { company: '云杉', position: '开发' },
+      version: 9, outcome: { status: 'declinedByUser' }, starred: true,
+      flow: [
+        { kind: 'interview', id: 'mail-node-8d7e', round: '技术面', status: 'done',
+          passedBy: { nodeId: 'second', previousStatus: 'pending' },
+          scheduledAt: { precision: 'date', date: '2026-12-03' } },
+        { kind: 'assessment', id: 'test', completed: true },
+        { kind: 'interview', id: 'second', round: '技术面', status: 'done',
+          passedBy: { nodeId: 'third', previousStatus: 'done' } },
+        { kind: 'interview', id: 'third', round: '三面', status: 'pending',
+          scheduledAt: { precision: 'datetime', date: '2026-12-07', time: '14:00', timeZone: 'Asia/Shanghai' } },
+        { kind: 'interview', id: 'extra', round: '三面', status: 'pending', sameRound: true },
+      ],
+    }, ...buildSampleJobs()],
+  };
+}
+
+describe('v1 面试迁移', () => {
+  it('保留旧业务 ID、同轮标记、原时间与晋级依据，逐次撤回恢复已面和待面试', () => {
+    const source = interviewBackup();
+    const encoded = encodeBackup(source.applications, source.preferences);
+    const result = decodeBackup(JSON.parse(JSON.stringify(encoded)));
+    assert.ok(result.ok);
+    assert.deepEqual(result.backup, source);
+    let job = result.backup.applications[0];
+    for (const id of ['extra', 'third', 'second']) {
+      const removed = removeLatestStep(job, job.version, id);
+      assert.ok(removed.ok);
+      job = removed.job;
+      if (id === 'third') assert.deepEqual(job.flow[2], {
+        kind: 'interview', id: 'second', round: '技术面', status: 'done',
+      });
+    }
+    assert.deepEqual(job.flow[0], { kind: 'interview', id: 'mail-node-8d7e', round: '技术面',
+      status: 'pending', scheduledAt: { precision: 'date', date: '2026-12-03' } });
+    assert.deepEqual(job.outcome, source.applications[0].outcome);
+    assert.equal(job.starred, true);
+  });
+
+  it('旧备份不按轮次补判已通过，也不在撤回后重算状态', () => {
+    const file = interviewBackup();
+    for (const node of file.applications[0].flow) {
+      if (node.kind === 'interview') {
+        delete node.passedBy;
+        delete node.sameRound;
+      }
+    }
+    const decoded = decodeBackup(file);
+    assert.ok(decoded.ok);
+    assert.deepEqual(decoded.backup, file);
+    const job = decoded.backup.applications[0];
+    const removed = removeLatestStep(job, job.version, 'extra');
+    assert.ok(removed.ok);
+    assert.deepEqual(removed.job.flow, file.applications[0].flow.slice(0, -1));
+  });
+
+  it('晋级关联须来自已完成面试，指向同岗紧邻的后续非加试面试，原状态合法且一对一', () => {
+    const invalid: [number, object][] = [
+      ...['', 'mail-node-8d7e', 'test', 'n-interview', 'missing', 'third'].map(
+        nodeId => [0, { passedBy: { nodeId, previousStatus: 'pending' } }] as [number, object]),
+      [2, { passedBy: { nodeId: 'mail-node-8d7e', previousStatus: 'done' } }],
+      [0, { status: 'pending' }],
+      [0, { passedBy: { nodeId: 'second', previousStatus: 'passed' } }],
+      [0, { passedBy: { nodeId: 'second' } }],
+      [0, { passedBy: null }],
+      [1, { passedBy: { nodeId: 'second', previousStatus: 'done' } }],
+      [1, { sameRound: true }],
+      [2, { sameRound: true }],
+      [4, { sameRound: 'false' }],
+      [4, { status: 'done', passedBy: { nodeId: 'absent', previousStatus: 'pending' } }],
+    ];
+    for (const [index, patch] of invalid) {
+      const file = interviewBackup();
+      Object.assign(file.applications[0].flow[index], patch);
+      const result = decodeBackup(file);
+      assert.ok(!result.ok, JSON.stringify(patch));
+      assert.ok(result.issues.some(issue => issue.path.startsWith('applications[0].flow[')));
+    }
+  });
+
+  it('各层附加私有字段均不导出，导入逐个拒绝，问题路径和消息不回显未知键值', () => {
+    const source = interviewBackup();
+    const job = source.applications[0];
+    const [first, assessment, second, third] = job.flow;
+    const { mobile, desktop, shared } = source.preferences;
+    assert.ok(first.kind === 'interview' && first.passedBy && first.scheduledAt);
+    assert.ok(third.kind === 'interview' && third.scheduledAt && job.outcome && mobile.overridden);
+    const secret = 'private-fixture-only';
+    const targets: [object, string][] = [
+      [source, 'invitations'], [source.preferences, 'invitationPolicy'], [shared, 'eventKey'],
+      [shared.modules[0], 'sender'], [mobile, 'grant'], [mobile.layout, 'joinUrl'],
+      [mobile.layout.modules[1], 'messageKey'], [desktop, 'layout'], [job, 'invitation'],
+      [job.profile, 'subject'], [job.outcome, 'dedup'], [assessment, 'message'],
+      [first, 'hasInvitation'], [first.passedBy, 'source'], [first.scheduledAt, 'address'],
+      [second, 'messageKey'], [third.scheduledAt, 'entry'], [third, secret],
+    ];
+    for (const [target, key] of targets) {
+      Object.assign(target, { [key]: { body: secret, url: 'https://meeting.invalid/' + secret } });
+      const result = decodeBackup(source);
+      assert.ok(!result.ok, key);
+      assert.doesNotMatch(JSON.stringify(result.issues), /private-fixture-only/);
+      assert.deepEqual(encodeBackup(source.applications, source.preferences), interviewBackup());
+      assert.ok(Object.hasOwn(target, key));
+      Reflect.deleteProperty(target, key);
+    }
+  });
+
+  it('已知字段被填入非法内容时也不在错误里展示原值', () => {
+    const file = interviewBackup();
+    const secret = 'private-fixture-only';
+    Object.assign(file, { format: secret, version: secret });
+    Object.assign(file.preferences.shared.modules[0], { id: secret });
+    Object.assign(file.applications[0].flow[0], { status: secret });
+    Object.assign(file.applications[2].outcome!, { status: secret });
+    Object.assign(file.applications[3].flow[1], { scheduledAt: { precision: 'date', date: secret } });
+    const result = decodeBackup(file);
+    assert.ok(!result.ok);
+    assert.doesNotMatch(JSON.stringify(result.issues), /private-fixture-only/);
   });
 });
