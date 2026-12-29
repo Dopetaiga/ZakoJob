@@ -558,7 +558,8 @@
   word-break: keep-all;
 }
 
-.zj-step-time.is-past {
+.zj-step-time.is-past,
+.zj-time-note {
   font-size: var(--zj-secondary-size);
   font-weight: var(--zj-font-regular);
   color: var(--zj-muted);

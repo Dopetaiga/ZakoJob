@@ -9,6 +9,7 @@ import {
 } from '../format.ts';
 import { createIcon } from '../icons.ts';
 import type { JobBoardCallbacks, JobCardData } from '../types.ts';
+import { setTimeText } from './time-text.ts';
 
 export interface TimelineScrollState {
   offsetFromEndPx: number;
@@ -82,7 +83,7 @@ export function createJobTimeline(
       timeEl.className = 'zj-step-time';
       if (timeDisplay.kind === 'past') timeEl.classList.add('is-past');
       if (timeDisplay.kind === 'deadline') timeEl.classList.add('is-deadline');
-      timeEl.textContent = timeDisplay.text;
+      setTimeText(timeEl, timeDisplay.text);
     }
 
     const editable = isEditableStepKind(step.kind);

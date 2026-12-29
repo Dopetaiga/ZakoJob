@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { chromium, type Browser, type Page } from '@playwright/test';
+import { chromium, type Browser, type Locator, type Page } from '@playwright/test';
 import { build, preview, type PreviewServer } from 'vite';
 import type { Job } from '../../src/domain/index.ts';
 import { encodePrefill, type PrefillPayload } from '../../src/ui/prefill.ts';
@@ -33,6 +33,25 @@ async function visitPrefill(page: Page, payload: PrefillPayload): Promise<void> 
   await page.goto(`${baseUrl}#prefill=${encodePrefill(payload)}`);
   await page.getByRole('dialog').waitFor();
   assert.equal(new URL(page.url()).hash, '');
+}
+
+async function assertInterviewTimeStyle(time: Locator): Promise<void> {
+  const note = time.locator('.zj-time-note');
+  assert.equal(await note.innerText(), '原 2027-03-12 10:00 America/Los_Angeles');
+  const style = await note.evaluate(el => {
+    const source = getComputedStyle(el);
+    const local = getComputedStyle(el.parentElement!);
+    const canvas = document.createElement('canvas').getContext('2d')!;
+    canvas.fillStyle = source.color;
+    const color = canvas.fillStyle;
+    canvas.fillStyle = source.getPropertyValue('--zj-muted');
+    return {
+      size: source.fontSize, weight: source.fontWeight, muted: color === canvas.fillStyle,
+      emphasized: local.fontWeight === '650' && parseFloat(local.fontSize) > parseFloat(source.fontSize)
+        && local.color !== source.color,
+    };
+  });
+  assert.deepEqual(style, { size: '12px', weight: '400', muted: true, emphasized: true });
 }
 
 async function readApplications(page: Page): Promise<Job[]> {
@@ -103,6 +122,10 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     const card = page.locator('.zj-desktop-card');
     const projected = /3月13日 周六 02:00\s+原 2027-03-12 10:00 America\/Los_Angeles/;
     assert.match(await card.locator('.zj-step-time').innerText(), projected);
+    await assertInterviewTimeStyle(card.locator('.zj-step-time'));
+    await page.locator('[data-page="schedule"]').click();
+    await assertInterviewTimeStyle(page.locator('.zj-agenda-time'));
+    await page.locator('[data-page="board"]').click();
     await card.getByRole('button', { name: /岗位详情/ }).click();
     assert.match(await page.locator('.zj-detail-history').innerText(), projected);
     await page.keyboard.press('Escape');
@@ -166,9 +189,12 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       await checkWidth('.zj-mobile-card .zj-step-time');
     }
     const saved = await readApplications(page);
+    await assertInterviewTimeStyle(page.locator('.zj-mobile-card .zj-step-time').first());
     await page.locator('[data-page="schedule"]').click();
     assert.deepEqual(await page.locator('.zj-agenda-sub').allTextContents(), ['笔试截止', '待面试', '答复截至']);
     assert.equal(await page.locator('.zj-agenda-time').nth(1).textContent(), '3月13日 周六 02:00\n' + source);
+    await assertInterviewTimeStyle(page.locator('.zj-agenda-time').nth(1));
+    assert.equal(await page.locator('.zj-agenda-time .zj-time-note').count(), 1);
     await checkWidth('.zj-agenda-row');
     await page.locator('[data-schedule-view="calendar"]').click();
     await page.locator('.zj-cal-cell[data-date="2027-03-13"]').click();

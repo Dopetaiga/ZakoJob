@@ -1,5 +1,6 @@
 import { deriveUpcomingAgenda } from '../format';
 import type { AgendaItem, BoardHandle, JobCardData } from '../types';
+import { setTimeText } from './time-text.ts';
 
 export interface AgendaSectionOptions {
   jobs: readonly JobCardData[];
@@ -56,7 +57,7 @@ export function createAgendaSection(
       item.kind === 'interview' ? 'strong' : 'span',
     );
     timeEl.className = 'zj-agenda-time';
-    timeEl.textContent = item.timeText;
+    setTimeText(timeEl, item.timeText);
 
     row.append(dot, info, timeEl);
     return row;
