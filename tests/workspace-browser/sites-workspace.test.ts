@@ -276,7 +276,10 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
       };
       await request('commands', next);
       const latest = await readJob();
-      assert.deepEqual(latest.flow, [...completed.flow, { ...next.step, id: next.nodeId, round: '三面', status: 'pending' }]);
+      assert.deepEqual(latest.flow, [
+        { ...completed.flow[0], passedBy: { nodeId: next.nodeId, previousStatus: 'done' } },
+        { ...next.step, id: next.nodeId, round: '三面', status: 'pending' },
+      ]);
       await page.reload({ waitUntil: 'networkidle' });
       await card.getByRole('button', { name: '三面已面' }).waitFor();
       await card.getByRole('button', { name: /^已挂 ·/ }).click();

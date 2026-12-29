@@ -1261,8 +1261,10 @@ describe('轻卡片动作、更多菜单分组、表单与导航定位契约', (
     installDomGlobals();
     const stepDialog = createStepFormDialog(() => true);
     const dialogEl = stepDialog.dialog as unknown as MockElement;
-    assert.ok(dialogEl.textContent.includes('日期（可选）'));
-    assert.ok(dialogEl.textContent.includes('时间（可选）'));
+    assert.ok(dialogEl.textContent.includes('日期'));
+    assert.ok(dialogEl.textContent.includes('时间'));
+    assert.equal(dialogEl.querySelector('[aria-label="日期（可选）"]')?.name, 'date');
+    assert.equal(dialogEl.querySelector('[aria-label="时间（可选）"]')?.name, 'clock');
     assert.equal(dialogEl.textContent.includes('具体时刻（留空则只保留日期）'), false);
 
     const desktopNav = createScheduleNavBar({

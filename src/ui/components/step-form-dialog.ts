@@ -12,6 +12,7 @@ import {
   splitStepTimeForInput,
 } from '../format.ts';
 import { createIcon } from '../icons.ts';
+import { handleFocusTrapTab } from '../focus.ts';
 import type { PrefillStep } from '../prefill.ts';
 import type { AddStepInput, JobCardData, JobStep } from '../types.ts';
 
@@ -27,23 +28,15 @@ export interface CreateStepFormDialogOptions {
   ) => Promise<boolean> | boolean;
 }
 
-export type StepFormSubmitPayload =
-  | {
-      mode: 'create';
-      jobId: string;
-      expectedVersion: number;
-      /** Stable client-generated nodeId bound at openCreate for idempotent retries */
-      nodeId: string;
-      step: AddStepInput;
-    }
-  | {
-      mode: 'edit';
-      /** Bound from job and targetStep when openEdit was opened */
-      jobId: string;
-      expectedVersion: number;
-      nodeId: string;
-      step: AddStepInput;
-    };
+export interface StepFormSubmitPayload {
+  mode: 'create' | 'edit';
+  jobId: string;
+  expectedVersion: number;
+  /** 新增时生成，编辑时取自原节点，整次编辑保持不变。 */
+  nodeId: string;
+  step: AddStepInput;
+  preservePass?: boolean;
+}
 
 export interface StepFormDialogHandle {
   dialog: HTMLDialogElement;
@@ -101,11 +94,13 @@ export function createStepFormDialog(
   const makeField = (
     labelText: string,
     control: HTMLElement,
+    accessibleName = labelText,
   ): HTMLLabelElement => {
     const label = document.createElement('label');
     label.className = 'zj-form-field';
     const span = document.createElement('span');
     span.textContent = labelText;
+    if (accessibleName !== labelText) control.setAttribute('aria-label', accessibleName);
     label.append(span, control);
     return label;
   };
@@ -125,7 +120,8 @@ export function createStepFormDialog(
     opt.textContent = label;
     kindSelect.append(opt);
   }
-  const kindField = makeField('环节类型', kindSelect);
+  kindSelect.required = true;
+  const kindField = makeField('环节', kindSelect, '环节类型');
 
   const roundSelect = document.createElement('select');
   roundSelect.className = 'zj-form-select';
@@ -140,13 +136,21 @@ export function createStepFormDialog(
   customOpt.value = '__custom__';
   customOpt.textContent = '自定义轮次名称…';
   roundSelect.append(customOpt);
-  const roundField = makeField('面试轮次', roundSelect);
+  roundSelect.required = true;
+  const roundField = makeField('轮次', roundSelect, '面试轮次');
+  const sameRound = document.createElement('input');
+  sameRound.type = 'checkbox';
+  sameRound.name = 'sameRound';
+  const sameRoundField = document.createElement('label');
+  sameRoundField.className = 'zj-invitation-check';
+  sameRoundField.append(sameRound, '同轮加试');
 
   const customRoundInput = document.createElement('input');
   customRoundInput.className = 'zj-form-input';
   customRoundInput.type = 'text';
   customRoundInput.placeholder = '例如：HR 面 / 交叉面';
   customRoundInput.autocomplete = 'off';
+  customRoundInput.required = true;
   const customRoundField = makeField('自定义轮次', customRoundInput);
 
   const interviewStatusSelect = document.createElement('select');
@@ -161,7 +165,12 @@ export function createStepFormDialog(
     opt.textContent = label;
     interviewStatusSelect.append(opt);
   }
-  const interviewStatusField = makeField('面试状态', interviewStatusSelect);
+  const inferred = document.createElement('option');
+  inferred.value = 'inferred';
+  inferred.textContent = '已通过';
+  inferred.disabled = true;
+  interviewStatusSelect.append(inferred);
+  const interviewStatusField = makeField('状态', interviewStatusSelect, '面试状态');
 
   const assessmentStatusSelect = document.createElement('select');
   assessmentStatusSelect.className = 'zj-form-select';
@@ -174,7 +183,7 @@ export function createStepFormDialog(
     opt.textContent = label;
     assessmentStatusSelect.append(opt);
   }
-  const assessmentStatusField = makeField('完成状态', assessmentStatusSelect);
+  const assessmentStatusField = makeField('状态', assessmentStatusSelect, '完成状态');
 
   const dateInput = document.createElement('input');
   dateInput.className = 'zj-form-input';
@@ -188,8 +197,8 @@ export function createStepFormDialog(
 
   const timeGroup = document.createElement('div');
   timeGroup.className = 'zj-time-inputs';
-  const dateField = makeField('日期（可选）', dateInput);
-  const clockField = makeField('时间（可选）', clockInput);
+  const dateField = makeField('日期', dateInput, '日期（可选）');
+  const clockField = makeField('时间', clockInput, '时间（可选）');
   timeGroup.append(dateField, clockField);
 
   const zoneInput = document.createElement('input');
@@ -198,7 +207,8 @@ export function createStepFormDialog(
   zoneInput.placeholder = '例如 Asia/Shanghai';
   zoneInput.autocomplete = 'off';
   zoneInput.spellcheck = false;
-  const zoneField = makeField('时区（IANA）', zoneInput);
+  zoneInput.required = true;
+  const zoneField = makeField('时区', zoneInput, '时区（IANA）');
   const timePreview = document.createElement('div');
   timePreview.className = 'zj-local-time-preview';
   timePreview.setAttribute('role', 'status');
@@ -245,6 +255,7 @@ export function createStepFormDialog(
     kindField,
     roundField,
     customRoundField,
+    sameRoundField,
     interviewStatusField,
     assessmentStatusField,
     timeGroup,
@@ -300,6 +311,7 @@ export function createStepFormDialog(
 
     kindField.hidden = mode === 'edit';
     roundField.hidden = !editableForm || !isInterview;
+    sameRoundField.hidden = roundField.hidden;
     customRoundField.hidden =
       !editableForm || !isInterview || roundSelect.value !== '__custom__';
     // Creation uses single atomic log-step (always starts pending / incomplete);
@@ -364,6 +376,7 @@ export function createStepFormDialog(
   };
 
   kindSelect.addEventListener('change', syncVisibility);
+  dialog.addEventListener('keydown', event => handleFocusTrapTab(dialog, event));
   roundSelect.addEventListener('change', syncVisibility);
   for (const input of [dateInput, clockInput, zoneInput]) {
     input.addEventListener('input', syncVisibility);
@@ -423,10 +436,8 @@ export function createStepFormDialog(
       step = {
         kind: 'interview',
         roundLabel,
-        status:
-          mode === 'edit'
-            ? (interviewStatusSelect.value as 'pending' | 'completed')
-            : 'pending',
+        status: mode === 'edit' && interviewStatusSelect.value !== 'pending' ? 'completed' : 'pending',
+        sameRound: sameRound.checked,
         scheduledAt: timeVal,
       };
     }
@@ -439,6 +450,7 @@ export function createStepFormDialog(
         expectedVersion: boundExpectedVersion,
         nodeId: boundNodeId,
         step,
+        preservePass: mode === 'edit' && kind === 'interview' && interviewStatusSelect.value === 'inferred',
       });
       if (ok) close();
       else setSubmitting(false);
@@ -488,6 +500,7 @@ export function createStepFormDialog(
       lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       kindSelect.value = 'interview';
+      sameRound.checked = false;
       selectRound(inferNextInterviewRound(job.steps));
       zoneInput.value = getLocalTimeZone() ?? '';
       interviewStatusSelect.value = 'pending';
@@ -511,6 +524,7 @@ export function createStepFormDialog(
       lastFallbackFocus = fallbackFocus ?? null;
       form.reset();
       kindSelect.value = prefill.kind;
+      sameRound.checked = prefill.sameRound === true;
       selectRound(prefill.roundLabel ?? inferNextInterviewRound(job.steps));
       zoneInput.value = prefill.timeZone ?? getLocalTimeZone() ?? '';
       if (prefill.date) dateInput.value = prefill.date;
@@ -546,8 +560,8 @@ export function createStepFormDialog(
         ? `更正环节 · ${getJobDisplayName(job)}`
         : `末节点操作 · ${getJobDisplayName(job)}`;
       contextBanner.textContent = boundEditable
-        ? `正在编辑节点：${formatStepInlineText(targetStep)}（仅更新此节点，不影响其他轮次）`
-        : `当前末节点：${formatStepInlineText(targetStep)}（仅可撤回此末步，不改动已有其他节点）`;
+        ? formatStepInlineText(targetStep)
+        : `末节点 · ${formatStepInlineText(targetStep)}`;
       contextBanner.hidden = false;
 
       const time = targetStep.kind === 'interview' ? targetStep.scheduledAt
@@ -562,7 +576,9 @@ export function createStepFormDialog(
       }
       if (targetStep.kind === 'interview') {
         selectRound(targetStep.roundLabel);
-        interviewStatusSelect.value = targetStep.status;
+        sameRound.checked = Boolean(targetStep.sameRound);
+        inferred.hidden = !targetStep.passedBy;
+        interviewStatusSelect.value = targetStep.passedBy ? inferred.value : targetStep.status;
       } else if (targetStep.kind === 'assessment') {
         assessmentStatusSelect.value = String(targetStep.completed);
       }

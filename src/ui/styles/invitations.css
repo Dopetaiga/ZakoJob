@@ -12,6 +12,23 @@
   background: var(--zj-subtle);
 }
 
+.zj-invitation-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: var(--zj-touch-target);
+  margin-top: 8px;
+}
+
+.zj-invitation-check input {
+  flex: none;
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--zj-accent);
+}
+
 .zj-history-invitation {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
