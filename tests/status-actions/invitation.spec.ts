@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Locator, Page } from '@playwright/test';
 import type { Job } from '../../src/domain/index.ts';
-import type { InvitationDetail } from '../../src/data/contract.ts';
+import type { InvitationDetail, InvitationMessage } from '../../src/data/contract.ts';
 import { encodePrefill } from '../../src/ui/prefill.ts';
 import { openMoreMenu, openOtherProgress, stepTitles } from './flows.ts';
 import { startIdbBoard, type IdbBoard } from './harness-idb.ts';
@@ -27,15 +27,19 @@ async function addJob(page: Page) {
 }
 
 async function readBoard(page: Page) {
-  return page.evaluate(() => new Promise<{ job: Job; details: InvitationDetail[] }>((resolve, reject) => {
+  type StoredMessage = { jobId: string; nodeId: string; version: number; message: InvitationMessage };
+  return page.evaluate(() => new Promise<{
+    job: Job; details: InvitationDetail[]; messages: StoredMessage[];
+  }>((resolve, reject) => {
     const open = indexedDB.open('zakoujob-board');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const database = open.result;
-      const tx = database.transaction(['jobs', 'invitations']);
+      const tx = database.transaction(['jobs', 'invitations', 'invitationMessages']);
       const jobs = tx.objectStore('jobs').getAll();
       const invitations = tx.objectStore('invitations').getAll();
-      tx.oncomplete = () => resolve({ job: jobs.result[0], details: invitations.result });
+      const messages = tx.objectStore('invitationMessages').getAll();
+      tx.oncomplete = () => resolve({ job: jobs.result[0], details: invitations.result, messages: messages.result });
       tx.onabort = () => reject(tx.error);
       database.close();
     };
@@ -160,7 +164,10 @@ describe('面试邀请 · 正式静态版与独立 IndexedDB', () => {
     await editFirst(page);
     await editor(page).locator('[data-action="withdraw-step"]').click();
     await editor(page).waitFor({ state: 'hidden' });
-    assert.equal((await readBoard(page)).details.length, 0);
+    const withdrawn = await readBoard(page);
+    assert.equal(withdrawn.job.version, beforeWithdraw.job.version + 1);
+    assert.deepEqual(withdrawn.details, []);
+    assert.deepEqual(withdrawn.messages, []);
     assert.doesNotMatch(logs.join(' '), /invitation-private|虚构通知|招聘团队/);
     assert.deepEqual(errors, []);
   });
@@ -188,7 +195,16 @@ describe('面试邀请 · 正式静态版与独立 IndexedDB', () => {
       }
       const saved = await readBoard(page);
       assert.equal(saved.job.version, original.job.version + 1);
-      assert.equal(saved.details[0]?.messages[0]?.text, message);
+      assert.deepEqual(saved.details[0]?.messages, []);
+      assert.equal(saved.messages.length, 1);
+      const stored = saved.messages[0]!;
+      assert.equal(stored.jobId, saved.job.id);
+      assert.equal(stored.nodeId, original.job.flow[0]!.id);
+      assert.equal(stored.version, saved.job.version);
+      assert.equal(stored.message.text, message);
+      assert.equal(stored.message.subject, '虚构通知');
+      assert.equal(stored.message.source, 'manual');
+      assert.ok(stored.message.eventId);
       assert.equal(saved.details[0]?.nodeId, original.job.flow[0]!.id);
       assert.doesNotMatch(JSON.stringify(saved.job), /invitation-private|虚构通知|项目介绍/);
       await page.reload();
@@ -232,12 +248,19 @@ describe('面试邀请 · 正式静态版与独立 IndexedDB', () => {
       assert.equal(await keep.isChecked(), false);
       await keep.check();
       await saveStep(page);
-      assert.equal((await readBoard(page)).details[0]?.entryStatus, 'active');
+      const retained = await readBoard(page);
+      assert.equal(retained.job.version, saved.job.version + 1);
+      assert.equal(retained.details[0]?.entryStatus, 'active');
+      assert.deepEqual(retained.messages, saved.messages);
       await editFirst(page);
       await editor(page).getByLabel('时间').fill('');
       assert.ok(await keep.isVisible());
       assert.equal(await keep.isChecked(), false);
       await saveStep(page);
+      const rescheduled = await readBoard(page);
+      assert.equal(rescheduled.job.version, retained.job.version + 1);
+      assert.equal(rescheduled.details[0]?.entryStatus, 'review');
+      assert.deepEqual(rescheduled.messages, saved.messages);
       await envelope.click();
       await popup.getByText('会议入口待核对').waitFor();
       assert.equal(await button(popup, '进入面试').count(), 0);
@@ -249,7 +272,8 @@ describe('面试邀请 · 正式静态版与独立 IndexedDB', () => {
       await expectFocus(envelope);
       const updated = await readBoard(page);
       assert.equal(updated.details[0]?.entryStatus, 'active');
-      assert.equal(updated.details[0]?.messages[0]?.text, message);
+      assert.equal(updated.job.version, rescheduled.job.version + 1);
+      assert.deepEqual(updated.messages, saved.messages);
       assert.equal(updated.details[0]?.fields.preparation, '新版要求');
       assert.equal(updated.job.flow.length, 1);
 
@@ -272,6 +296,8 @@ describe('面试邀请 · 正式静态版与独立 IndexedDB', () => {
       }
       await popup.waitFor({ state: 'hidden' });
       const afterDelete = await readBoard(page);
+      assert.equal(afterDelete.job.version, updated.job.version + 1);
+      assert.deepEqual(afterDelete.messages, []);
       assert.equal(afterDelete.details[0]?.messages.length, 0);
       assert.deepEqual(afterDelete.details[0]?.fields, updated.details[0]?.fields);
       await expectFocus(historyMail);
@@ -283,6 +309,8 @@ describe('面试邀请 · 正式静态版与独立 IndexedDB', () => {
       await page.keyboard.press('Escape');
       assert.equal(await envelope.count(), 0);
       const cleared = await readBoard(page);
+      assert.equal(cleared.job.version, afterDelete.job.version + 1);
+      assert.deepEqual(cleared.messages, []);
       assert.deepEqual(cleared.details, []);
       assert.deepEqual(cleared.job.flow, updated.job.flow);
       assert.deepEqual(errors, []);
