@@ -75,6 +75,38 @@ export async function getJob(db: D1Database, jobId: string): Promise<Job | null>
 }
 
 /**
+ * 用一次条件写入提交已校验的整份申请。匹配、跨岗位事件查重依赖完整列表，
+ * 同一条 SQL 中再比对 ID 和版本集合，防止新候选或手改穿过读写窗口。
+ * 只按 ID 改资料和改期时仅需目标的版本。所有入口更新岗位都会推进版本。
+ */
+export async function saveAgentJob(
+  db: D1Database,
+  job: Job,
+  previous: Job | null,
+  snapshot?: readonly Job[],
+): Promise<boolean> {
+  const values: unknown[] = [String(job.version), serializeJob(job), job.id];
+  let sql: string;
+  if (previous) {
+    sql = 'UPDATE jobs SET version = ?, data = ? WHERE id = ? AND version = ?';
+    values.push(String(previous.version));
+  } else {
+    sql = 'INSERT INTO jobs (version, data, id) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE id = ?)';
+    values.push(job.id);
+  }
+  if (snapshot) {
+    sql += ` AND (SELECT count(*) FROM jobs) = ?
+      AND NOT EXISTS (
+        SELECT id, version FROM jobs
+        EXCEPT SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)
+      )`;
+    values.push(snapshot.length, JSON.stringify(snapshot.map(({ id, version }) => [id, String(version)])));
+  }
+  const result = await db.prepare(sql).bind(...values).run();
+  return result.meta.changes === 1;
+}
+
+/**
  * 提交一条岗位命令：结构校验后按版本条件执行领域动作，
  * 以 `UPDATE … WHERE id = ? AND version = ?` 原子提交并递增版本。
  * 只有条件更新命中一行才算确认成功；读改写之间被并发写入时返回版本冲突。

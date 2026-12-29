@@ -16,7 +16,8 @@ import {
   savePreferencesPatch,
   submitJobCommand,
 } from './board.ts';
-import type { BackupFile, JobCommand } from '../src/data/contract.ts';
+import { runAgentCommand, runAgentTool } from './agent-service.ts';
+import type { BackupFile } from '../src/data/contract.ts';
 
 const OWNER_HEADER = 'oai-authenticated-user-id';
 const AGENT_PATH_PREFIX = '/api/agent/';
@@ -37,7 +38,7 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: RESPONSE_HEADERS });
 }
 
-function guardOwner(request: Request, ownerUserId: string | undefined): Response | null {
+export function guardOwner(request: Request, ownerUserId: string | undefined): Response | null {
   if (!ownerUserId) {
     return json({ error: '实例未配置所有者，数据接口已停用。', code: 'OWNER_NOT_CONFIGURED' }, 503);
   }
@@ -69,12 +70,12 @@ function constantTimeTokenEquals(left: string, right: string): boolean {
 }
 
 /** Agent 路径只认独立 Bearer Token，不读取浏览器登录身份。 */
-function guardAgent(
+export function guardAgent(
   request: Request,
   ownerUserId: string | undefined,
   agentApiToken: string | undefined,
 ): Response | null {
-  if (!ownerUserId) {
+  if (!ownerUserId?.trim()) {
     return json({ error: '实例未配置所有者，数据接口已停用。', code: 'OWNER_NOT_CONFIGURED' }, 503);
   }
   if (!agentApiToken?.trim()) {
@@ -99,22 +100,14 @@ async function readJsonBody(request: Request): Promise<unknown> {
 
 class BodyError extends Error {}
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** 允许单条命令、裸数组或 { commands } 批量提交。 */
-function parseAgentCommands(body: unknown): { batch: boolean; commands: JobCommand[] } {
-  if (Array.isArray(body)) {
-    return { batch: true, commands: body as JobCommand[] };
+function readFilters(url: URL): Record<string, unknown> {
+  const filters: Record<string, unknown> = Object.create(null);
+  for (const [key, value] of url.searchParams) {
+    if (key in filters) throw new BodyError('查询条件不能重复。');
+    filters[key] = ['includeEnded', 'activeOnly'].includes(key) && ['true', 'false'].includes(value)
+      ? value === 'true' : value;
   }
-  if (isPlainObject(body) && 'commands' in body) {
-    if (!Array.isArray(body.commands)) {
-      throw new BodyError('commands 必须是数组。');
-    }
-    return { batch: true, commands: body.commands as JobCommand[] };
-  }
-  return { batch: false, commands: [body as JobCommand] };
+  return filters;
 }
 
 export type BoardRouteResult =
@@ -184,22 +177,15 @@ async function routeApi(
     return new Response(null, { status: 204 });
   }
 
-  if (method === 'GET' && path === '/api/agent/jobs') {
-    return json({ jobs: await listJobs(db) });
+  if (method === 'GET' && (path === '/api/agent/jobs' || path === '/api/agent/schedule')) {
+    const name = path === '/api/agent/jobs' ? 'search_jobs' : 'get_schedule';
+    const result = await runAgentTool(db, name, readFilters(url));
+    return json(result.body, result.status);
   }
 
   if (path === '/api/agent/commands' && method === 'POST') {
-    const body = await readJsonBody(request);
-    const parsed = parseAgentCommands(body);
-    if (!parsed.batch) {
-      const outcome = await submitJobCommand(db, parsed.commands[0]!);
-      return json(outcome);
-    }
-    const outcomes = [];
-    for (const command of parsed.commands) {
-      outcomes.push(await submitJobCommand(db, command));
-    }
-    return json({ status: 'batch', outcomes });
+    const result = await runAgentCommand(db, await readJsonBody(request));
+    return json(result.body, result.status);
   }
 
   if (path === '/api/board/jobs') {
@@ -222,8 +208,8 @@ async function routeApi(
     } catch {
       return json({ error: '岗位 ID 编码无效。', code: 'INVALID_JOB_ID' }, 400);
     }
-    const job = await getJob(db, jobId);
-    return json({ job });
+    const result = await runAgentTool(db, 'get_job', { jobId });
+    return json(result.body, result.status);
   }
 
   const jobMatch = path.match(/^\/api\/board\/jobs\/([^/]+)$/);
@@ -281,6 +267,7 @@ async function routeApi(
     path === '/api/board/backup/import' ||
     path === '/api/agent/health' ||
     path === '/api/agent/jobs' ||
+    path === '/api/agent/schedule' ||
     path === '/api/agent/commands' ||
     /^\/api\/agent\/jobs\/[^/]+$/.test(path);
   if (knownPath) {
