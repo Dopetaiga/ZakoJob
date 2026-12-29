@@ -75,7 +75,6 @@ function checkScope(policy: StoredInvitationPolicy, write: AgentWrite) {
   if (invitation && (invitation.policyVersion !== policy.version ||
       ((invitation.input.fields || invitation.keepEntry) && !policy.allowFields) ||
       (invitation.input.message && !policy.allowMessage))) deny();
-  return invitation;
 }
 
 /** 只能由站主经同源接口签发。凭据交由可信宿主保存，工具本身无签发权限。 */
@@ -115,7 +114,7 @@ export async function authorizeWrite(
     return;
   }
   const policy = await currentPolicy(db, connection);
-  if (!connection.credential && !connection.confirmation && !extended &&
+  if (connection.credential === null && connection.confirmation === null && !extended &&
       (!policy.bindingId || policy.mode === 'direct')) return;
   if (!policy.bindingId || policy.mode === 'suggest' ||
       !await matchesCredential(connection.credential, policy.credentialHash)) deny();
@@ -135,11 +134,14 @@ export async function authorizeWrite(
 
 /** 对其他绑定和不存在的事件给出相同结果，不公开事件键、来源或目标。 */
 export async function invitationStatus(db: D1Database, connection: Connection | undefined, eventId?: string) {
-  const policy = connection && await currentPolicy(db, connection);
-  const verified = policy?.bindingId && connection && await matchesCredential(connection.credential, policy.credentialHash);
+  // 只读工具不处理换绑。范围不符时不取事件，也不能因一次查询改变本站策略。
+  const policy = connection?.credential ? await readInvitationPolicy(db) : null;
+  const verified = policy?.bindingId && connection && policy.scopeHash === await identifyScope(connection) &&
+    await matchesCredential(connection.credential, policy.credentialHash);
   if (eventId) {
     const event = verified ? await readInvitationEvent(db, eventId) : null;
-    if (!verified || !event || event.bindingId !== policy?.bindingId) {
+    if (!verified || !event || event.bindingId !== policy?.bindingId ||
+        (await readInvitationPolicy(db))?.bindingId !== policy.bindingId) {
       return { fields: 'unknown', message: 'unknown' };
     }
     return { fields: event.fields, message: event.message };

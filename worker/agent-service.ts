@@ -5,6 +5,7 @@ import {
   type Deadline, type FlowNode, type Job, type JobActionFailure, type JobProfile,
 } from '../src/domain/index.ts';
 import { dispatchJobCommand } from '../src/data/commands.ts';
+import { possibleRepeatedInterview, sameInterviewTime as sameTime } from '../src/domain/invitations.ts';
 import { getJob, listJobs, saveAgentJob } from './board.ts';
 import type { Connection } from './invitation-credentials.ts';
 import { authorizeWrite, invitationStatus } from './invitation-policy.ts';
@@ -45,9 +46,11 @@ function review(reason: string, candidates: Job[], details: object = {}): Result
 async function commit(
   db: D1Database, job: Job, previous: Job | null, options?: AgentWriteOptions, nodeId?: string, snapshot?: Job[],
 ): Promise<Result> {
-  if (!await saveAgentJob(db, job, previous, snapshot, options)) return conflict();
   const command = options?.command;
   const input = command && 'invitation' in command && command.invitation;
+  if (!await saveAgentJob(db, job, previous, snapshot, options)) {
+    return input ? review('invitationConflict', []) : conflict();
+  }
   const receipt = input && {
     fields: input.fields ? 'saved' : 'notSubmitted', message: input.message ? 'saved' : 'notSubmitted',
   };
@@ -140,13 +143,6 @@ function getTime(step: AgentStep | FlowNode): Deadline | null {
   }
 }
 
-function sameTime(a: Deadline | null, b: Deadline | null): boolean {
-  if (!a || !b) return a === b;
-  if (a.date !== b.date || a.precision !== b.precision) return false;
-  return a.precision === 'date' ||
-    (b.precision === 'datetime' && a.time === b.time && a.timeZone === b.timeZone);
-}
-
 /** 稳定 ID 相同也须核对岗位和事实。原来未指定轮次时，重试不能按当前历史重新推算。 */
 function checkEvent(jobs: Job[], target: Job | undefined, { nodeId, step }: Progress): Result | null {
   const owners = jobs.filter(job => job.flow.some(node => node.id === nodeId));
@@ -173,7 +169,11 @@ function checkForward(job: Job, step: AgentStep): Result | null {
     if (saved.date !== when.date) return false;
     return saved.precision === 'date' || when.precision === 'date' || saved.time === when.time;
   });
-  if (!possible.length) return null;
+  if (!possible.length) {
+    // 同一瞬间换了来源区，甚至跨日，仍可能是转发。普通登记也不能据此判上一面通过。
+    return step.kind === 'interview' && possibleRepeatedInterview(job, step.scheduledAt, step.round)
+      ? review('possibleDuplicate', [job]) : null;
+  }
   const [node] = possible;
   if (possible.length === 1 && when?.precision === 'datetime' && sameTime(getTime(node), when) &&
       (step.kind !== 'interview' || (node.kind === 'interview' && step.round?.trim() === node.round &&

@@ -160,6 +160,9 @@ for (const transport of transports) test(transport + ' 只接受专属授权，�
     { ...command, confirmed: true }, { ...command, commands: [command] },
     { ...command, step: { kind: 'offer' } }, { ...command, invitation: { ...invitation, bindingId: 'self' } },
     { ...command, invitation: { ...invitation, eventId: first.nodeId } },
+    { ...command, invitation: { ...invitation, eventId: first.newJobId } },
+    { ...first, postingUrl: 'https://opaque.example.test/s/1',
+      invitation: { ...invitation, fields: { entryUrl: 'https://opaque.example.test/s/1' }, message: undefined } },
     { ...command, invitation: { ...invitation, message: { ...message, complete: false } } },
     { ...command, step: { kind: 'interview', passedBy: { nodeId: 'self' } } },
     { ...query, eventId: [invitation.eventId] },
@@ -238,6 +241,71 @@ test('两项授权互相独立，越权时整次拒绝，普通进展仍可提�
   assert.equal((await call('http', again)).status, 'confirmed');
   assert.equal((await submit({ ...first, invitation })).status, 'rejected');
   assert.deepEqual(await store.getInvitation!('demo', target.nodeId), detail);
+});
+
+test('手改冲突不能部分改期，明确沿用有效入口可同时保存新信', async t => {
+  const { store, call, bind, update } = await start(t, 'inv-keep');
+  const credential = await bind();
+  const policyVersion = await update(1, 'direct');
+  assert.equal((await call('http', first)).status, 'confirmed');
+  assert.equal((await store.submitInvitation!({
+    ...target, kind: 'save-invitation', expectedVersion: 1, invitation: { eventId: 'manual', fields },
+  })).status, 'confirmed');
+  const invitation = { eventId: 'change', policyVersion, message };
+  const conflict = { ...change, expectedVersion: 2, invitation: { ...invitation, fields: { platform: '其他平台' } } };
+  assert.equal((await call('http', conflict, credential)).reason, 'invitationConflict');
+  assert.deepEqual(await call('http', { kind: 'get_invitation_status', eventId: 'change' }, credential), unknown);
+  const moved = await call('http', { ...change, expectedVersion: 2, invitation: { ...invitation, keepEntry: true } }, credential);
+  assert.equal(moved.job.version, 3);
+  const detail = await store.getInvitation!(target.jobId, target.nodeId);
+  assert.ok(detail.ok && detail.value?.messages.length === 1);
+  assert.equal(detail.value.entryStatus, 'active');
+  assert.deepEqual(detail.value.fields, fields);
+});
+
+test('跨实例回执查询保持只读，解除绑定与读回交错时不向旧身份返回事件状态', async t => {
+  const { db, store, site, call, bind, update } = await start(t, 'inv-status-race');
+  const credential = await bind();
+  const policyVersion = await update(1, 'direct');
+  const invitation = { eventId: 'owned-event', fields, policyVersion };
+  assert.equal((await call('http', { ...first, invitation }, credential)).status, 'confirmed');
+  const request = (origin: string) => new Request(origin + statusPath, {
+    method: 'POST', headers: { ...bearer, 'X-ZakoJob-Connection': credential },
+    body: JSON.stringify({ eventId: invitation.eventId }),
+  });
+  const options = { ownerUserId: ownerId, agentApiToken: token };
+  const other = await handleBoardRequest(request('https://other.example.test'), db, options);
+  assert.ok(other.handled);
+  assert.deepEqual(await other.response.json(), unknown);
+  const policy = await store.getInvitationPolicy!();
+  assert.ok(policy.ok && policy.value.bound && policy.value.version === policyVersion);
+  const observed: D1Database = {
+    ...db,
+    prepare(sql) {
+      const statement = db.prepare(sql);
+      if (!sql.includes('FROM invitation_events')) return statement;
+      return {
+        ...statement,
+        bind(...values) {
+          const bound = statement.bind(...values);
+          return {
+            ...bound,
+            async first<T>() {
+              const event = await bound.first<T>();
+              const result = await store.saveInvitationPolicy!({ action: 'unbind', expectedVersion: policyVersion });
+              assert.equal(result.status, 'confirmed');
+              return event;
+            },
+          };
+        },
+      };
+    },
+  };
+  const response = await handleBoardRequest(request(site.baseUrl), observed, options);
+  assert.ok(response.handled);
+  assert.deepEqual(await response.response.json(), unknown);
+  const after = await store.getInvitationPolicy!();
+  assert.ok(after.ok && !after.value.bound);
 });
 
 test('只接受站主同源签发的确认，绑定版本、岗位、场次、业务内容与原文，过期、已用或换绑后失效', async t => {

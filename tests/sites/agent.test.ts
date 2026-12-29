@@ -255,6 +255,9 @@ test('重复触发、回包丢失和原件转发只保留原进展，证据不�
     assert.equal(review.reason, 'possibleDuplicate');
     assert.deepEqual(review.nodeIds, [nodeId]);
   }
+  const forwarded = { ...existing, nodeId: 'forwarded-in-another-zone',
+    step: { ...step, scheduledAt: { ...wednesday, date: '2027-01-07', time: '06:00', timeZone: 'Asia/Shanghai' } } };
+  assert.equal((await submit(forwarded, 409)).reason, 'possibleDuplicate');
   for (const changed of [{ kind: 'oc' }, { ...step, round: '其他面' }, { ...step, scheduledAt: friday }]) {
     assert.equal((await submit({ ...existing, step: changed }, 409)).reason, 'eventConflict');
   }
