@@ -132,7 +132,7 @@
   min-height: var(--zj-touch-target);
 }
 
-/* 每行和表头共享列宽。时间线仍是一个连续的、可独立滚动的有序列表。 */
+/* 各行共用列宽。时间线是一个连续的、可独立滚动的有序列表。 */
 .zj-desktop-board,
 .zj-mobile-board {
   position: relative;
@@ -153,7 +153,6 @@
   border: 1px solid var(--zj-row-line);
 }
 
-.zj-list-columns,
 .zj-desktop-card {
   --identity-width: clamp(205px, 27%, 298px);
   --actions-width: 216px;
@@ -161,27 +160,6 @@
   display: grid;
   align-items: center;
   padding: var(--zj-row-padding-desktop);
-}
-
-.zj-list-columns {
-  grid-template-columns: var(--identity-width) 1fr var(--latest-width) var(--actions-width);
-  padding-block: 10px 12px;
-  border-inline: 1px solid transparent;
-  font-size: var(--zj-secondary-size);
-  font-weight: var(--zj-font-medium);
-  color: var(--zj-muted);
-}
-
-.zj-list-columns span:nth-child(2) {
-  padding-left: 6px;
-}
-
-.zj-list-columns span:last-child {
-  text-align: right;
-  padding-right: 6px;
-}
-
-.zj-desktop-card {
   grid-template-columns: var(--identity-width) minmax(0, 1fr) var(--actions-width);
   min-height: var(--zj-row-min-height-desktop);
   border-radius: var(--zj-row-radius);
@@ -238,16 +216,37 @@
   }
 }
 
-.zj-company-line {
+.zj-job-title {
+  margin: 0;
+  font: inherit;
+}
+
+.zj-job-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--zj-job-label-gap-desktop);
+  width: 100%;
+  border-radius: var(--zj-radius-control);
+  text-align: left;
+}
+
+button.zj-job-label:is(:hover, :focus-visible) {
+  color: var(--zj-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.zj-identity-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  min-height: 28px;
+  margin-top: 6px;
 }
 
 .zj-company-name {
-  margin: 0;
   font-size: var(--zj-company-size-desktop);
   font-weight: var(--zj-font-emphasis);
   line-height: 1.45;
@@ -255,7 +254,6 @@
 }
 
 .zj-role-desktop {
-  margin: 5px 0 0;
   font-size: var(--zj-role-size-desktop);
   font-weight: var(--zj-font-regular);
   color: var(--zj-text);
@@ -473,7 +471,7 @@
 }
 
 .zj-desktop-card .zj-step:last-child {
-  /* 预留右侧内边距，让最后一站和「最新进展」左边缘对齐。 */
+  /* 扣除轨道右侧内边距，末节点和空进展提示共用同一左边缘。 */
   width: calc(var(--latest-width) - 6px);
   min-width: 0;
   max-width: none;
@@ -770,8 +768,7 @@
 
 /* 侧栏并排或平板窄窗时，操作在同一列内上下排列。 */
 @container (max-width: 930px) {
-  .zj-desktop-card,
-  .zj-list-columns {
+  .zj-desktop-card {
     --identity-width: 26%;
     --actions-width: 144px;
     --latest-width: 204px;
@@ -797,8 +794,7 @@
 }
 
 @container (max-width: 780px) {
-  .zj-desktop-card,
-  .zj-list-columns {
+  .zj-desktop-card {
     --latest-width: 178px;
     --actions-width: 140px;
     padding-inline: 10px;
@@ -810,7 +806,6 @@
 }
 
 @container (max-width: 680px) {
-  .zj-list-columns { display: none; }
   .zj-desktop-card {
     grid-template-columns: minmax(0, 1fr) minmax(0, 38%);
     gap: 12px;
@@ -853,7 +848,7 @@
   }
 }
 
-/* 手机清单：名称独占行，职位和地点在下一行按可用空间排列。 */
+/* 手机清单：两行识别信息共用一个触控区。 */
 .zj-mobile-card {
   border-inline: 0;
   padding: var(--zj-row-padding-mobile);
@@ -865,31 +860,10 @@
   margin-bottom: 8px;
 }
 
-.zj-mobile-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 10px;
-}
-
-.zj-mobile-heading .zj-company-line {
-  flex-basis: 100%;
-  min-height: 24px;
-}
-
-.zj-mobile-heading .zj-meta-line:not(:has(a, button)) {
-  display: contents;
-}
-
-.zj-mobile-heading .zj-meta-line:has(a, button) {
-  flex-basis: 100%;
-  margin-top: 2px;
-  gap: 0 10px;
-}
-
-.zj-mobile-heading .zj-meta-line > span {
-  font-size: var(--zj-secondary-size);
-  color: var(--zj-muted);
+.zj-mobile-heading .zj-job-label {
+  gap: var(--zj-job-label-gap-mobile);
+  min-height: var(--zj-touch-target);
+  border-radius: var(--zj-radius-control-mobile);
 }
 
 .zj-mobile-company {
@@ -901,7 +875,7 @@
 }
 
 .zj-mobile-role {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: var(--zj-role-size-mobile);
   font-weight: var(--zj-font-regular);
   color: var(--zj-muted);
@@ -1118,6 +1092,7 @@
 
 .zj-mobile-board .zj-link-primary {
   min-height: var(--zj-touch-target);
+  min-width: var(--zj-touch-target);
 }
 
 .zj-mobile-board .zj-title-edit-btn {
@@ -1725,12 +1700,6 @@ body:has(.zj-app-shell) {
   font-weight: var(--zj-font-semibold);
 }
 
-.zj-section-title-group {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-
 .zj-section-main-title {
   margin: 0;
   font-size: var(--zj-title-size-desktop);
@@ -1744,34 +1713,26 @@ body:has(.zj-app-shell) {
   color: var(--zj-muted);
 }
 
-.zj-jobs-section .zj-section-heading {
-  margin-bottom: 12px;
-}
-
 .zj-board-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  margin-bottom: 12px;
+  gap: var(--zj-list-control-gap) 12px;
   min-width: 0;
   max-width: 100%;
+}
+
+.zj-board-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--zj-list-control-gap);
+  margin-left: auto;
 }
 
 .zj-category-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--zj-list-control-gap);
   min-width: 0;
   max-width: 100%;
-}
-
-.zj-board-controls .zj-category-bar {
-  margin-bottom: 0;
-  flex: 1 1 auto;
 }
 
 .zj-group-toggle-btn {
@@ -1789,7 +1750,6 @@ body:has(.zj-app-shell) {
   font-weight: var(--zj-font-medium);
   white-space: nowrap;
   flex-shrink: 0;
-  margin-left: auto;
 }
 
 .zj-group-toggle-btn:hover:not(.is-active) {
@@ -1926,7 +1886,7 @@ body:has(.zj-app-shell) {
   padding: 0;
 }
 
-/* 桌面展开时保持子卡与 .zj-list-columns 零水平缩进，仅用内阴影提示分组归属。 */
+/* 展开后子卡与未分组岗位左边缘对齐，仅用内阴影提示分组归属。 */
 .zj-desktop-list .zj-company-group-body > .zj-desktop-card {
   box-shadow: inset 3px 0 0 var(--zj-accent-mark);
 }
@@ -1988,7 +1948,6 @@ body:has(.zj-app-shell) {
 .zj-category-count {
   font-size: var(--zj-secondary-size);
   font-variant-numeric: tabular-nums;
-  opacity: 0.85;
 }
 
 .zj-category-empty {
@@ -2633,26 +2592,14 @@ body:has(.zj-app-shell) {
   .zj-app-main {
     padding-block: 15px calc(var(--zj-mobile-nav-height) + 24px);
   }
-  .zj-jobs-section .zj-section-heading {
+  .zj-jobs-section .zj-section-heading:not(.zj-board-controls) {
     margin-bottom: 16px;
   }
-  .zj-jobs-section .zj-section-heading:has(+ .zj-board-controls),
-  .zj-jobs-section .zj-section-heading:has(+ .zj-category-bar) {
-    margin-bottom: 10px;
-  }
-  .zj-board-controls {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-  .zj-board-controls .zj-category-bar {
+  .zj-board-actions {
     width: 100%;
-    margin-bottom: 0;
+    justify-content: space-between;
   }
   .zj-group-toggle-btn {
-    align-self: flex-start;
-    margin-left: 0;
     min-height: var(--zj-touch-target);
     padding: 6px 14px;
     border-radius: var(--zj-radius-control-mobile);
@@ -2662,8 +2609,8 @@ body:has(.zj-app-shell) {
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    margin-bottom: 12px;
-    padding-bottom: 2px;
+    padding: 4px;
+    margin-block: -4px;
   }
   .zj-category-bar::-webkit-scrollbar {
     display: none;
@@ -2687,7 +2634,6 @@ body:has(.zj-app-shell) {
     margin-inline: calc(-1 * var(--page-gutter));
     padding-inline: var(--page-gutter);
   }
-  .zj-section-title-group { gap: 8px; }
   .zj-section-add-btn { padding-inline: 11px; }
   .zj-feedback-banner {
     bottom: calc(var(--zj-mobile-nav-height) + 10px);
@@ -2761,6 +2707,5 @@ body:has(.zj-app-shell) {
   .zj-app-shell {
     --page-gutter: var(--zj-page-padding-mobile-narrow);
   }
-  .zj-section-title-group { gap: 5px; }
   .zj-section-add-btn { padding-inline: 8px; }
 }
