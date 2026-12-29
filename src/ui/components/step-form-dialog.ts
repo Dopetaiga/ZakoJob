@@ -1,4 +1,4 @@
-import { newId } from '../../domain/index.ts';
+import { newId, projectDeadline } from '../../domain/index.ts';
 import {
   buildDeadlineFromInputs,
   deadlineToStepTime,
@@ -199,6 +199,9 @@ export function createStepFormDialog(
   zoneInput.autocomplete = 'off';
   zoneInput.spellcheck = false;
   const zoneField = makeField('时区（IANA）', zoneInput);
+  const timePreview = document.createElement('div');
+  timePreview.className = 'zj-local-time-preview';
+  timePreview.setAttribute('role', 'status');
 
   const timeClearRow = document.createElement('div');
   timeClearRow.className = 'zj-time-helper-row';
@@ -246,6 +249,7 @@ export function createStepFormDialog(
     assessmentStatusField,
     timeGroup,
     zoneField,
+    timePreview,
     timeClearRow,
     errorEl,
     actions,
@@ -262,6 +266,28 @@ export function createStepFormDialog(
   let lastTrigger: HTMLElement | null = null;
   let lastFallbackFocus: (() => HTMLElement | null) | null = null;
   let submitting = false;
+  let hasTimeError = false;
+
+  const readTime = () => buildDeadlineFromInputs(dateInput.value, clockInput.value, zoneInput.value.trim());
+
+  const updateTimePreview = (): void => {
+    if (hasTimeError) showError('');
+    timePreview.hidden = true;
+    timePreview.textContent = '';
+    if (zoneField.hidden || !dateInput.value) return;
+    const parsed = readTime();
+    if (!parsed.ok) {
+      timePreview.textContent = parsed.error;
+    } else if (parsed.value?.precision === 'datetime') {
+      const zone = getLocalTimeZone();
+      if (zone === parsed.value.timeZone) return;
+      const local = zone && projectDeadline(parsed.value, zone);
+      timePreview.textContent = local
+        ? `本地时间 ${local.date} ${local.time}（${zone}）`
+        : '无法识别浏览器时区，请按来源时间核对。';
+    }
+    timePreview.hidden = !timePreview.textContent;
+  };
 
   const syncVisibility = (): void => {
     const kind = kindSelect.value;
@@ -282,6 +308,7 @@ export function createStepFormDialog(
     assessmentStatusField.hidden = mode !== 'edit' || !boundEditable || !isAssessment;
     timeGroup.hidden = !hasTime;
     zoneField.hidden = !hasTime || !clockInput.value;
+    updateTimePreview();
     timeClearRow.hidden = !hasTime;
     submitBtn.hidden = !editableForm;
     withdrawBtn.hidden =
@@ -318,7 +345,8 @@ export function createStepFormDialog(
           : '撤回末步';
   };
 
-  const showError = (msg: string): void => {
+  const showError = (msg: string, timeError = false): void => {
+    hasTimeError = timeError;
     errorEl.textContent = msg;
     errorEl.hidden = !msg;
   };
@@ -337,7 +365,9 @@ export function createStepFormDialog(
 
   kindSelect.addEventListener('change', syncVisibility);
   roundSelect.addEventListener('change', syncVisibility);
-  clockInput.addEventListener('input', syncVisibility);
+  for (const input of [dateInput, clockInput, zoneInput]) {
+    input.addEventListener('input', syncVisibility);
+  }
   closeBtn.addEventListener('click', () => !submitting && close());
   cancelBtn.addEventListener('click', () => !submitting && close());
   dialog.addEventListener('click', (e) => {
@@ -356,9 +386,10 @@ export function createStepFormDialog(
     const kind = kindSelect.value as AddStepInput['kind'];
     let timeVal;
     if (kind === 'interview' || kind === 'assessment' || kind === 'written_offer') {
-      const parsedTime = buildDeadlineFromInputs(dateInput.value, clockInput.value, zoneInput.value.trim());
+      const parsedTime = readTime();
       if (!parsedTime.ok) {
-        showError(parsedTime.error);
+        timePreview.hidden = true;
+        showError(parsedTime.error, true);
         if (dateInput.value && clockInput.value) zoneInput.focus();
         else dateInput.focus();
         return;
@@ -525,7 +556,10 @@ export function createStepFormDialog(
       const parts = splitStepTimeForInput(time);
       dateInput.value = parts.date;
       clockInput.value = parts.clock;
-      zoneInput.value = time?.timeZone ?? getLocalTimeZone() ?? '';
+      zoneInput.value = parts.clock ? time?.timeZone ?? '' : getLocalTimeZone() ?? '';
+      if (parts.clock && !time?.timeZone) {
+        contextBanner.textContent += ' 原记录未注明时区，请核对后填写。';
+      }
       if (targetStep.kind === 'interview') {
         selectRound(targetStep.roundLabel);
         interviewStatusSelect.value = targetStep.status;

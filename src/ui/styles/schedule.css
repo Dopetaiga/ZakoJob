@@ -441,6 +441,14 @@
   line-height: 20px;
 }
 
+.zj-schedule-time-note {
+  max-width: 100%;
+  color: var(--zj-muted);
+  font-size: var(--zj-secondary-size);
+  line-height: var(--zj-line-height);
+  overflow-wrap: anywhere;
+}
+
 .zj-schedule-event-kind {
   text-align: right;
   text-wrap: balance;

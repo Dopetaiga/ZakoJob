@@ -547,6 +547,7 @@
 
 .zj-step-time {
   display: block;
+  white-space: pre-line;
   margin-top: 2px;
   color: var(--zj-status-pending);
   font-size: var(--zj-time-size-desktop);
@@ -2073,7 +2074,10 @@ body:has(.zj-app-shell) {
   font-size: 14px;
   font-weight: var(--zj-font-semibold);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  max-width: 54%;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-align: right;
   color: var(--zj-text);
 }
 
@@ -2190,6 +2194,15 @@ body:has(.zj-app-shell) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.zj-local-time-preview {
+  margin-top: 8px;
+  color: var(--zj-text);
+  font-size: var(--zj-body-size);
+  font-weight: var(--zj-font-semibold);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .zj-time-helper-row {
