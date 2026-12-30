@@ -144,6 +144,13 @@ export async function handleBoardRequest(
   const denied = agentRoute
     ? guardAgent(request, options.ownerUserId, options.agentApiToken)
     : guardOwner(request, options.ownerUserId);
+  if (url.pathname === '/api/agent/health' && (request.method === 'GET' || request.method === 'HEAD')) {
+    // 固定标识仅说明请求已到达应用，鉴权结果仍由状态码和原有错误码表达。
+    const response = denied ?? new Response(null, { status: 204 });
+    response.headers.set('X-ZakoJob-Endpoint', 'agent-health-v1');
+    response.headers.set('Cache-Control', 'no-store');
+    return { handled: true, response };
+  }
   if (denied) {
     return { handled: true, response: denied };
   }
@@ -191,10 +198,6 @@ async function routeApi(
   const enabled = !!options.agentApiToken?.trim() || !!options.nativeMcpEnabled;
 
   if ((method === 'GET' || method === 'HEAD') && path === '/api/board/health') {
-    return new Response(null, { status: 204 });
-  }
-
-  if ((method === 'GET' || method === 'HEAD') && path === '/api/agent/health') {
     return new Response(null, { status: 204 });
   }
 
