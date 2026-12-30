@@ -593,22 +593,22 @@ describe('前端格式、安全校验与期限精度', () => {
     assert.equal(sanitizeHttpUrl('data:text/html,hi'), null);
     assert.equal(formatUrlDisplay('https://jobs.example.com/p/42'), 'jobs.example.com/p/42');
 
-    const dateOnly = buildDeadlineFromInputs('2026-12-05', '');
+    const dateOnly = buildDeadlineFromInputs('2026-12-05', '', undefined);
     assert.equal(dateOnly.ok, true);
     if (dateOnly.ok) {
       assert.deepEqual(dateOnly.value, { precision: 'date', date: '2026-12-05' });
       assert.equal(formatTimeValue(dateOnly.value), '12月5日 周六');
     }
 
-    const dt = buildDeadlineFromInputs('2026-11-27', '15:00');
+    const dt = buildDeadlineFromInputs('2026-11-27', '15:00', 'Asia/Shanghai');
     assert.equal(dt.ok, true);
     if (dt.ok) {
-      assert.equal(dt.value?.precision, 'datetime');
-      assert.equal(dt.value?.date, '2026-11-27');
-      assert.equal(dt.value?.time, '15:00');
+      assert.deepEqual(dt.value, {
+        precision: 'datetime', date: '2026-11-27', time: '15:00', timeZone: 'Asia/Shanghai',
+      });
     }
 
-    assert.equal(buildDeadlineFromInputs('', '15:00').ok, false);
+    assert.equal(buildDeadlineFromInputs('', '15:00', 'Asia/Shanghai').ok, false);
   });
 
   it('近期安排随结果排除与恢复，布局覆盖互不干扰', () => {

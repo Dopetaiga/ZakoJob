@@ -59,13 +59,27 @@ describe('工作台本地时间', () => {
       assert.equal(display.time, value.time);
       assert.match(display.note!, /请核对/);
       if (value.timeZone) assert.ok(display.note!.includes(value.timeZone));
-      assert.equal(buildDeadlineFromInputs(value.date, value.time, value.timeZone ?? '').ok, false);
+      assert.equal(buildDeadlineFromInputs(value.date, value.time, value.timeZone).ok, false);
     }
+  });
+
+  it('构造具体时刻只使用显式来源时区，东京本地换算不改变北京时间', () => {
+    const date = '2027-04-16';
+    for (const zone of [undefined, '', '   ']) {
+      const result = buildDeadlineFromInputs(date, '14:00', zone);
+      assert.equal(result.ok, false);
+      if (!result.ok) assert.match(result.error, /IANA 时区/);
+    }
+    const when = buildDeadlineFromInputs(date, '14:00', 'Asia/Shanghai');
+    assert.ok(when.ok && when.value);
+    assert.equal(getDisplayTime(when.value, 'Asia/Tokyo').time, '15:00');
+    assert.deepEqual(when.value, { precision: 'datetime', date, time: '14:00', timeZone: 'Asia/Shanghai' });
   });
 
   it('纯日期和待定没有时刻、换算或时区注释', () => {
     const date = { precision: 'date', date: '2027-03-12' } as const;
     assert.deepEqual(buildDeadlineFromInputs(date.date, '', invitation.timeZone), { ok: true, value: date });
+    assert.deepEqual(buildDeadlineFromInputs('', '', invitation.timeZone), { ok: true, value: undefined });
     const display = getDisplayTime(date, 'Pacific/Kiritimati');
     assert.equal(display.date, date.date);
     assert.equal(display.time, undefined);

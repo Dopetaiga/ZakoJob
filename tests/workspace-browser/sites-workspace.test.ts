@@ -19,6 +19,7 @@ import { Miniflare } from 'miniflare';
 import { build } from 'vite';
 import type { Job } from '../../src/domain/index.ts';
 import { encodePrefill } from '../../src/ui/prefill.ts';
+import { checkTokyoSourceTime } from './source-time.ts';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 const FICTIONAL_LOCAL_OWNER_ID = 'fictional-local-owner-001';
@@ -72,6 +73,13 @@ async function countJobsInD1(): Promise<number> {
   const db = await mf.getD1Database('DB');
   const row = await db.prepare('SELECT COUNT(*) AS cnt FROM jobs').first<{ cnt: number }>();
   return Number(row?.cnt ?? 0);
+}
+
+async function readJobFromD1(): Promise<Job> {
+  const db = await mf.getD1Database('DB');
+  const row = await db.prepare('SELECT version, data FROM jobs').first<{ version: string; data: string }>();
+  assert.ok(row);
+  return { ...JSON.parse(row.data), version: Number(row.version) };
 }
 
 describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证（4.3）', () => {
@@ -295,6 +303,29 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
     }
   });
 
+  it('东京设备按来源保存北京时间，旧预填、手填、改期和无时区历史均核对 D1 原值', async t => {
+    const { page, context, errors } = await createIsolatedPage(undefined, 'Asia/Tokyo');
+    t.after(() => context.close());
+    await checkTokyoSourceTime(page, baseUrl, readJobFromD1);
+    assert.equal(commandRequestCount, 6);
+
+    // 模拟旧版只记了日期和时刻的历史记录。
+    const db = await mf.getD1Database('DB');
+    await db.prepare("UPDATE jobs SET data = json_remove(data, '$.flow[2].scheduledAt.timeZone') WHERE id = ?")
+      .bind((await readJobFromD1()).id).run();
+    const legacy = await readJobFromD1();
+    await page.reload();
+    await page.getByRole('button', { name: /编辑三面/ }).click();
+    const dialog = page.getByRole('dialog');
+    assert.equal(await dialog.getByLabel('时区').inputValue(), '');
+    await dialog.getByText(/原记录未注明时区/).waitFor();
+    await dialog.getByRole('button', { name: '保存修改' }).click();
+    assert.match(await dialog.getByRole('alert').innerText(), /IANA 时区/);
+    assert.equal(commandRequestCount, 6);
+    assert.deepEqual(await readJobFromD1(), legacy);
+    assert.deepEqual(errors, []);
+  });
+
   it('从邮件预填北京时间，洛杉矶跨年预览，上海设备打开同一 D1 仍见原时间', async t => {
     const la = await createIsolatedPage({ width: 390, height: 844 }, 'America/Los_Angeles');
     t.after(() => la.context.close());
@@ -334,12 +365,6 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
   it('预填首读失败、恢复跟进后读回失败均可重试，登记使用随后重读的版本和轮次', async (t) => {
     const { context, page, errors } = await createIsolatedPage();
     t.after(() => context.close());
-    const db = await mf.getD1Database('DB');
-    const readJob = async (): Promise<Job> => {
-      const row = await db.prepare('SELECT version, data FROM jobs').first<{ version: string; data: string }>();
-      assert.ok(row);
-      return { ...JSON.parse(row.data), version: Number(row.version) };
-    };
     const profile = { company: '虚构远山', position: '开发' };
     const invite = (roundLabel?: string) => baseUrl + '#prefill=' + encodePrefill({
       mode: 'log-step', ...profile, step: { kind: 'interview', roundLabel },
@@ -350,7 +375,7 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
     await dialog.getByRole('button', { name: '登记' }).click();
     await page.getByRole('button', { name: /^已挂 ·/ }).click();
     await page.locator('[data-action="undo-result"]').waitFor();
-    const ended = await readJob();
+    const ended = await readJobFromD1();
     assert.equal(ended.version, 3);
     assert.equal(ended.outcome?.status, 'closedByEmployer');
 
@@ -368,14 +393,14 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
     await retry.click();
     await dialog.getByText('匹配的申请已结束').waitFor();
     assert.equal(new URL(page.url()).hash, '');
-    assert.deepEqual(await readJob(), ended);
+    assert.deepEqual(await readJobFromD1(), ended);
     assert.equal(commandRequestCount, 3);
     await dialog.getByRole('button', { name: /恢复跟进/ }).click();
     await retry.waitFor();
     assert.equal(reads, 3);
     assert.equal(await dialog.count(), 0);
     assert.equal(commandRequestCount, 4);
-    assert.deepEqual(await readJob(), { ...ended, version: 4, outcome: null });
+    assert.deepEqual(await readJobFromD1(), { ...ended, version: 4, outcome: null });
 
     // Another owner tab records a new interview while this tab awaits a successful read.
     const other = await context.newPage();
@@ -389,7 +414,7 @@ describe('Sites 构建正式工作台 + Miniflare D1 真实浏览器 UI 实证�
     assert.equal(commandRequestCount, 5);
     await dialog.getByRole('button', { name: '登记' }).click();
     await dialog.waitFor({ state: 'hidden' });
-    const final = await readJob();
+    const final = await readJobFromD1();
     assert.equal(commandRequestCount, 6);
     assert.equal(final.version, 6);
     assert.equal(final.id, ended.id);
