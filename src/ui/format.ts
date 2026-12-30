@@ -317,14 +317,11 @@ export function splitStepTimeForInput(time?: StepTimeValue): {
   };
 }
 
-/**
- * Builds a domain-validated Deadline/StepTimeValue from form date + optional clock inputs,
- * preserving the selected time zone without shifting date-only values to UTC midnight.
- */
+/** 具体时刻只认表单明确传入的来源时区。纯日期不带时刻或时区。 */
 export function buildDeadlineFromInputs(
   dateInput: string,
   clockInput: string,
-  timeZone = getLocalTimeZone(),
+  timeZone: string | undefined,
 ): { ok: true; value?: Deadline } | { ok: false; error: string } {
   const date = dateInput.trim();
   const clock = clockInput.trim();

@@ -539,14 +539,14 @@ export function createStepFormDialog(
       invitation?.reset(job.id);
       sameRound.checked = prefill.sameRound === true;
       selectRound(prefill.roundLabel ?? inferNextInterviewRound(job.steps));
-      zoneInput.value = prefill.timeZone ?? getLocalTimeZone() ?? '';
+      zoneInput.value = prefill.timeZone ?? '';
       if (prefill.date) dateInput.value = prefill.date;
       if (prefill.time) clockInput.value = prefill.time;
       interviewStatusSelect.value = 'pending';
       const target = [job.company, job.position].filter(Boolean).join(' · ') || getJobDisplayName(job);
       titleEl.textContent = `核对进展 · ${target}`;
       contextBanner.textContent = prefill.time && !prefill.timeZone
-        ? '链接未注明时区。请核对下方默认的设备时区，必要时修改后再登记。'
+        ? '链接未注明时区。要保存具体时刻，请核对原通知并填写来源时区。'
         : '请核对进展与时间，再确认登记。';
       contextBanner.hidden = false;
       showError('');
@@ -584,9 +584,10 @@ export function createStepFormDialog(
       const parts = splitStepTimeForInput(time);
       dateInput.value = parts.date;
       clockInput.value = parts.clock;
-      zoneInput.value = parts.clock ? time?.timeZone ?? '' : getLocalTimeZone() ?? '';
+      // 只有尚未安排时间的节点首次手填时才提供可修改的设备时区。
+      zoneInput.value = time ? time.timeZone ?? '' : getLocalTimeZone() ?? '';
       if (parts.clock && !time?.timeZone) {
-        contextBanner.textContent += ' 原记录未注明时区，请核对后填写。';
+        contextBanner.textContent += ' 原记录未注明时区，请核对原通知后填写来源时区。';
       }
       if (targetStep.kind === 'interview') {
         selectRound(targetStep.roundLabel);

@@ -9,6 +9,7 @@ import { chromium, type Browser, type Locator, type Page } from '@playwright/tes
 import { build, preview, type PreviewServer } from 'vite';
 import type { Job } from '../../src/domain/index.ts';
 import { encodePrefill, type PrefillPayload } from '../../src/ui/prefill.ts';
+import { checkTokyoSourceTime } from './source-time.ts';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 let outDir: string;
@@ -89,6 +90,13 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     await browser?.close();
     server?.httpServer?.close();
     if (outDir) await fs.rm(outDir, { recursive: true, force: true });
+  });
+
+  it('东京设备按来源保存北京时间，旧预填、手填和改期均核对 IndexedDB 原值', async t => {
+    const { page, context, errors } = await createIsolatedPage({ width: 390, height: 844 }, 'Asia/Tokyo');
+    t.after(() => context.close());
+    await checkTokyoSourceTime(page, baseUrl, async () => (await readApplications(page))[0]!);
+    assert.deepEqual(errors, []);
   });
 
   it('上海打开仅链接岗位的海外邀请，重开编辑保留当地时刻，下一场根据历史推算', async (t) => {
@@ -291,6 +299,8 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
       assert.equal(await dialog.getByLabel('时间（可选）').inputValue(), when.time);
       assert.equal(await dialog.getByLabel('时区').inputValue(), when.timeZone ?? '');
       assert.match(await dialog.locator('.zj-local-time-preview').innerText(), /IANA 时区|夏令时/);
+      await dialog.getByRole('button', { name: '保存修改' }).click();
+      assert.match(await dialog.getByRole('alert').innerText(), /IANA 时区|夏令时/);
       await dialog.getByRole('button', { name: '取消' }).click();
     }
     assert.deepEqual(await readApplications(page), [job]);
@@ -308,8 +318,11 @@ describe('正式页面 + IndexedDB 真实浏览器集成验收', () => {
     assert.deepEqual(await readApplications(page), []);
     await dialog.getByRole('button', { name: '添加' }).click();
     await dialog.getByText(/链接未注明时区/).waitFor();
-    assert.equal(await dialog.getByLabel('时区').inputValue(), 'America/New_York');
+    assert.equal(await dialog.getByLabel('时区').inputValue(), '');
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await dialog.getByRole('button', { name: '登记' }).click();
+    assert.match(await dialog.getByRole('alert').innerText(), /IANA 时区/);
+    assert.equal((await readApplications(page))[0]!.version, 1);
     await dialog.getByLabel('时区').fill('Mars/Olympus');
     await dialog.getByRole('button', { name: '登记' }).click();
     await dialog.getByRole('alert').waitFor();
