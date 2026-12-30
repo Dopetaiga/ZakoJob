@@ -56,7 +56,16 @@ npm run build:sites
 | 通用 MCP `POST /api/agent/mcp` | 与 HTTP 共用上述两项配置 | 同一 Bearer，网页登录身份不能替代 |
 | Sites 原生 MCP `POST /mcp` | 仅限可信身份注入的私有实例，另需站主显式启用 | 平台注入的 `oai-authenticated-user-id` 必须等于本站 `OWNER_USER_ID`，Bearer 不能替代 |
 
-**通用连接**。使用 HTTPS 和高熵随机令牌。仅在部署平台环境变量管理器与受信任的 Agent Secret 存储中保存，禁止写入源码、URL、日志或连接指令。设置、轮换或移除后重新部署。私有平台若另有访问控制，先核实宿主能通过平台验证并把应用的 Bearer 传给 Worker。切勿为接入放宽站点访问范围。
+**通用连接**。使用 HTTPS 和高熵随机令牌。仅在部署平台环境变量管理器与受信任的 Agent Secret 存储中保存。设置、轮换或移除后重新部署，再做[健康检查](#核对-agent-连接)。保持站点私有。
+
+私有 ChatGPT Sites 上，后台宿主使用 HTTP 或通用 MCP 时要区分两层凭据。
+
+| 由谁验证 | 宿主发往本站的请求头 | 作用 |
+| --- | --- | --- |
+| Sites 平台 | `OAI-Sites-Authorization: Bearer <本站服务凭据>` | 若 `get_site` 提供 `siwc_bypass_bearer_token`，仅向该站发送。平台验证并消费此头，不提供访客身份。 |
+| ZakoJob Worker | `Authorization: Bearer <AGENT_API_TOKEN>` | 验证本实例的应用令牌，只授予受限 Agent 操作。 |
+
+需要两层凭据时，由可信宿主在同一请求中分别注入。禁止将两者合并、互换、随重定向转发，或放进浏览器、源码、URL、日志和连接指令。宿主无法安全提供本站服务访问时，核实原生连接条件或使用人工预填。不要复制登录 Cookie 或自行构造站主身份头。
 
 **原生连接默认关闭**。站主明确授权后，先在隔离实例完成以下核对。
 
@@ -134,4 +143,16 @@ npm run sites:sync -- --target <你的部署副本路径>
 | 403 | 核对当前账号在本站的 `userId` 与 `OWNER_USER_ID` 是否一致。写入请求还需来自本站。 |
 | 503 | 检查部署环境是否已设置 `OWNER_USER_ID`，以及修改后是否重新部署。 |
 
-Agent API 另有独立配置错误：`503 AGENT_API_NOT_CONFIGURED` 表示缺少 `AGENT_API_TOKEN`；`401 AGENT_UNAUTHORIZED` 表示 Bearer Token 缺失或不匹配。设置或轮换 Token 后都需要重新部署。
+## 核对 Agent 连接
+
+通过实际执行任务的宿主请求本站 `GET /api/agent/health`，关闭自动重定向。该接口不读取岗位。当前 Worker 在成功和鉴权失败时均设置 `X-ZakoJob-Endpoint: agent-health-v1` 与 `Cache-Control: no-store`。老版本或中间层可能没有此标记，应结合 JSON 的 `code` 和同一时刻的 Worker 日志判断。
+
+| 健康检查结果 | 下一步 |
+| --- | --- |
+| 204 | 应用认证通过。仍须按授权单独验证查询、写入和读回。 |
+| 401 `AGENT_UNAUTHORIZED` | Worker 判断应用令牌已配置，但未收到匹配的应用 Bearer。核对宿主是否单独传递 `Authorization`。 |
+| 503 `AGENT_API_NOT_CONFIGURED` | Worker 未配置应用令牌。站主配置有效时，停用后预期为此结果。 |
+| 503 `OWNER_NOT_CONFIGURED` | 先核对当前实例的站主配置。 |
+| 403、登录跳转或 HTML | 此健康接口的应用鉴权不返回 403。核对目标站点、平台服务访问和 Worker 日志。其他业务接口也可能因操作越权返回 403。 |
+
+移除应用令牌前停止自动任务。重新部署后，从原宿主保留平台服务访问、去掉应用 Bearer，再查健康接口。如果仍收到 `401 AGENT_UNAUTHORIZED`，核对站点、已发布源码、环境变量的 `revision` 与成功部署的 `env_set_revision`。两者一致仍有差异时，保留时间、状态码、错误码和部署版本，交由平台核查运行时绑定。此时无法确认停用成功，也不能据此判断旧令牌仍可用。不要为诊断恢复旧令牌或发送写请求。
